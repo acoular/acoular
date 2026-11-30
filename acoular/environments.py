@@ -352,6 +352,7 @@ class FlowField(AcoularBase):
 class FlowFieldImport(FlowField):
     """
     Measured or simulated flow field data.
+
     This class reads measured or simulated flow field data from hdf5 file in terms of
     spatial coordinates (x,y,z) and velocity vector components (u,v,w). It calculates
     the velocity vector and its Jacobian matrix at a given location by triangulating the
@@ -405,7 +406,7 @@ class FlowFieldImport(FlowField):
         return get_file_basename(self.file)
 
     @observe('basename')
-    def _import_data(self, event):
+    def _import_data(self, event):  # noqa: ARG002
         # Open the .h5 file and set attributes.
         if self._h5f is not None:
             with contextlib.suppress(OSError):
