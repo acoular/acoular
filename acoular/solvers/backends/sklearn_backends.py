@@ -58,15 +58,18 @@ register_solver_backend('nnls', 'sklearn', sklearn_nnls_backend, dependency='skl
 def sklearn_lasso_lars_backend(solver, problem, dictionary_matrix, data, start_value=None):  # noqa: ARG001
     """Solve L1-regularized least squares via scikit-learn's LassoLars.
 
-    Reproduces the current CMF LassoLars behavior, including the legacy
-    ``alpha * unit_mult`` convention.
+    The dictionary and data are centered (column means subtracted) before
+    computing the implicit alpha threshold and before fitting, since LassoLars's
+    objective implicitly assumes centered inputs; centering is done explicitly
+    here and ``fit_intercept=False`` is passed so scikit-learn does not center
+    a second time internally.
 
     Parameters
     ----------
     solver : LassoLarsSolver
         Solver instance carrying :attr:`~acoular.solvers.LassoLarsSolver.backend_kwargs`.
     problem : L1RegularizedLeastSquaresProblem
-        Problem instance carrying `alpha`, `nonnegative`, and `unit_mult`.
+        Problem instance carrying `alpha` and `nonnegative`.
     dictionary_matrix : array-like of shape (n_data, n_sources)
         Scaled dictionary matrix for one frequency bin.
     data : array-like of shape (n_data,)
@@ -79,12 +82,15 @@ def sklearn_lasso_lars_backend(solver, problem, dictionary_matrix, data, start_v
     SolverOutput
         Solved source strengths in `.solution`.
     """
+    dictionary_matrix_centered = dictionary_matrix - dictionary_matrix.mean(axis=0)
+    data_centered = data - data.mean()
     model = LassoLars(
-        alpha=problem.alpha * problem.unit_mult,
+        alpha=problem._get_implicit_alpha(dictionary_matrix_centered, data_centered),
         positive=problem.nonnegative,
+        fit_intercept=False,
         **solver.backend_kwargs,
     )
-    model.fit(dictionary_matrix, data)
+    model.fit(dictionary_matrix_centered, data_centered)
     return SolverOutput(solution=model.coef_, info={})
 
 

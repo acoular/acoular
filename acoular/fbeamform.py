@@ -1631,10 +1631,9 @@ class BeamformerCMF(BeamformerBase):
     >>> from acoular.solvers import L1RegularizedLeastSquaresProblem
     >>> bf = BeamformerCMF(
     ...     problem=L1RegularizedLeastSquaresProblem(
-    ...         alpha=1e-9,
+    ...         alpha=0.5,
     ...         nonnegative=True,
     ...         dictionary_scaling='unit_l2',
-    ...         unit_mult=1e9,
     ...         solver=some_configured_solver,
     ...     ),
     ... )  # doctest: +SKIP
@@ -1664,9 +1663,9 @@ class BeamformerCMF(BeamformerBase):
         'FISTA',
     )
 
-    #: Weight factor for LassoLars method,
-    #: defaults to 0.0.
-    #: (Use values in the order of 10^⁻9 for good results.)
+    #: Weight factor for L1-regularized methods, defaults to 0.0.
+    #: A fraction (0 to 1) of the smallest value for which the solution
+    #: becomes all-zero; see :meth:`~acoular.solvers.L1RegularizedLeastSquaresProblem._get_implicit_alpha`.
     alpha = Range(0.0, 1.0, 0.0)
 
     #: Total or maximum number of iterations
@@ -1679,7 +1678,7 @@ class BeamformerCMF(BeamformerBase):
     #: Values are converted back before returning.
     #: Temporary conversion may be necessary to not reach machine epsilon
     #: within fitting method algorithms. Defaults to 1e9.
-    unit_mult = Float(1e9)
+    unit_mult = Float(1)
 
     #: If True, shows the status of the PyLops solver. Only relevant in case of FISTA or
     #: Split_Bregman

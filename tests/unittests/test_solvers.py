@@ -6,11 +6,14 @@
 import acoular as ac
 from acoular.solvers import (
     BaseProblem,
+    FISTALassoSolver,
     L1RegularizedLeastSquaresProblem,
+    LassoLarsSolver,
     LeastSquaresProblem,
     LeastSquaresSolver,
     NNLSSolver,
     SolverOutput,
+    SplitBregmanLassoSolver,
     available_problem_scalings,
     available_solver_backends,
     get_problem_scaling,
@@ -29,7 +32,7 @@ from traits.api import Any, Bool
 class _EchoSolver(LeastSquaresSolver):
     """Test double: returns the (scaled) data unchanged as the solution, and records call args.
 
-    Only meaningful for testing data-side behavior (unit_mult, data_scaling, delegation) since
+    Only meaningful for testing data-side behavior (unit_mult, delegation) since
     it never actually inverts dictionary_matrix, so it cannot validate dictionary_scaling.
     """
 
@@ -122,11 +125,11 @@ def test_base_problem_forwards_start_value():
 # ---------------------------------------------------------------------------
 
 
-def test_least_squares_problem_solve_recovers_data_with_none_scaling():
+def test_least_squares_problem_solve_recovers_data_through_scale_roundtrip():
     dictionary_matrix = np.array([[1.0, 2.0], [3.0, 4.0]])
     data = np.array([5.0, 6.0])
     solver = _EchoSolver()
-    problem = LeastSquaresProblem(solver=solver)  # defaults: 'none'/'none', unit_mult=1e9
+    problem = LeastSquaresProblem(solver=solver)  # defaults: dictionary_scaling='none', unit_mult=1.0
 
     result = problem.solve(dictionary_matrix, data)
 
@@ -186,6 +189,36 @@ def test_l1_problem_digest_changes_with_alpha():
     digest1 = problem.digest
     problem.alpha = 0.5
     assert problem.digest != digest1
+
+
+@pytest.mark.parametrize(
+    ('solver_cls', 'backend_kwargs'),
+    [
+        (LassoLarsSolver, {}),
+        (FISTALassoSolver, {}),
+        # pylops splitbregman's default niter_outer=3 doesn't converge tightly
+        # enough to the zero-threshold boundary; 30 does (verified empirically)
+        (SplitBregmanLassoSolver, {'niter_outer': 30}),
+    ],
+)
+def test_l1_problem_alpha_threshold(solver_cls, backend_kwargs):
+    if solver_cls is not LassoLarsSolver:
+        pytest.importorskip('pylops')
+
+    rng = np.random.default_rng(0)
+    dictionary_matrix = rng.standard_normal((20, 8))
+    x_true = np.zeros(8)
+    x_true[[1, 5]] = [3.0, 1.5]
+    data = dictionary_matrix @ x_true
+
+    problem = L1RegularizedLeastSquaresProblem(solver=solver_cls(backend_kwargs=backend_kwargs), alpha=1.0)
+
+    result = problem.solve(dictionary_matrix, data)
+    np.testing.assert_allclose(result.solution, 0.0, atol=1e-6)
+
+    problem.alpha = 0.99
+    result = problem.solve(dictionary_matrix, data)
+    assert np.max(np.abs(result.solution)) > 1e-6
 
 
 # ---------------------------------------------------------------------------

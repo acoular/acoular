@@ -19,8 +19,12 @@ from .backends import register_solver_backend
 def pylops_fista_lasso_backend(solver, problem, dictionary_matrix, data, start_value=None):  # noqa: ARG001
     """Solve L1-regularized least squares via PyLops FISTA.
 
-    Reproduces the current CMF FISTA behavior. Unlike sklearn Lasso-style
-    wrappers, `problem.alpha` is used unchanged, not multiplied by unit_mult.
+    `problem.alpha` is converted to pylops FISTA's own regularization
+    convention via :meth:`~acoular.solvers.L1RegularizedLeastSquaresProblem._get_implicit_alpha`,
+    scaled by ``2 * m`` (`m` = number of data points) to match FISTA's native
+    objective ``||Ax - y||^2 + eps * ||x||_p``, which has no ``1/(2m)`` prefactor.
+    This backend never overrides ``threshkind``, so it stays at pylops' default
+    (``'soft'``), making ``p=1`` — the L1 case the alpha conversion is derived for.
 
     Parameters
     ----------
@@ -46,7 +50,9 @@ def pylops_fista_lasso_backend(solver, problem, dictionary_matrix, data, start_v
     operator = MatrixMult(dictionary_matrix)
     kwargs = {'tol': 1e-10, 'show': False}
     kwargs.update(solver.backend_kwargs)
-    solution, iterations, cost = fista(Op=operator, y=data, eps=problem.alpha, alpha=None, **kwargs)
+    m = data.shape[0]
+    eps = problem._get_implicit_alpha(dictionary_matrix, data) * 2 * m
+    solution, iterations, cost = fista(Op=operator, y=data, eps=eps, alpha=None, **kwargs)
     return SolverOutput(solution=solution, info={'iterations': iterations, 'scaled_cost': cost})
 
 
@@ -57,8 +63,11 @@ register_solver_backend('fista_lasso', 'pylops', pylops_fista_lasso_backend, dep
 def pylops_split_bregman_lasso_backend(solver, problem, dictionary_matrix, data, start_value=None):  # noqa: ARG001
     """Solve L1-regularized least squares via PyLops Split Bregman.
 
-    Reproduces the current CMF Split_Bregman behavior. Like FISTA, `problem.alpha`
-    is used unchanged here, not multiplied by unit_mult.
+    `problem.alpha` is converted to pylops splitbregman's own regularization
+    convention via :meth:`~acoular.solvers.L1RegularizedLeastSquaresProblem._get_implicit_alpha`,
+    scaled by ``m`` (`m` = number of data points) to match this call's native
+    objective ``0.5 * ||Ax - y||^2 + alpha * ||x||_1`` (with ``mu=1``, a single
+    L1 regularizer ``alpha * Identity``, weight ``epsRL1s=[1]``).
 
     Parameters
     ----------
@@ -83,7 +92,8 @@ def pylops_split_bregman_lasso_backend(solver, problem, dictionary_matrix, data,
 
     num_points = dictionary_matrix.shape[1]
     operator = MatrixMult(dictionary_matrix)
-    regularizer = problem.alpha * Identity(num_points)
+    m = data.shape[0]
+    regularizer = problem._get_implicit_alpha(dictionary_matrix, data) * m * Identity(num_points)
     kwargs = {
         'niter_inner': 5,
         'RegsL2': None,
