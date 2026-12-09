@@ -220,6 +220,8 @@ def find_basename(source, alternative_basename='void'):
         basename = getattr(source, 'basename', None)
         if basename is not None:
             return basename
+        if getattr(source, 'sources', None):
+            return source.__class__.__name__ + getattr(source, 'digest', '')
         source = getattr(source, 'source', None)
     return alternative_basename
 

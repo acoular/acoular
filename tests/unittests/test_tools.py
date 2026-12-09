@@ -207,3 +207,23 @@ class TestPolygon:
         # Point in the "notch" (should be outside)
         result = poly.is_inside(1.5, 1.5)
         assert result < 0
+
+
+def test_find_basename_source_mixer():
+    """The basename of a mixer reflects its sources instead of falling back to 'void'."""
+    mic_geom = ac.MicGeom(pos_total=np.array([[0.0, 0.1], [0.0, 0.0], [0.0, 0.0]]))
+    source1 = ac.PointSource(
+        signal=ac.SineGenerator(freq=1000, sample_freq=8000, num_samples=512),
+        loc=(0, 0, 1),
+        mics=mic_geom,
+    )
+    source2 = ac.PointSource(
+        signal=ac.SineGenerator(freq=2000, sample_freq=8000, num_samples=512),
+        loc=(0, 0, 1.5),
+        mics=mic_geom,
+    )
+
+    basename = ac.Cache(source=ac.SourceMixer(sources=[source1, source2])).basename
+    assert basename != 'void'
+    assert basename == ac.Cache(source=ac.SourceMixer(sources=[source1, source2])).basename
+    assert basename != ac.Cache(source=ac.SourceMixer(sources=[source2, source1])).basename
