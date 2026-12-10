@@ -30,4 +30,4 @@ jobs:
     uses: acoular/ci/.github/workflows/pypi.yml@main
 
   tests:
-    uses: acoular/ci/.github/workflows/tests.yml@main
+    uses: acoular/ci/.github/workflows/tests.yml@fix-portaudio
