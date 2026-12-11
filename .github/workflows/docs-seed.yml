@@ -69,18 +69,12 @@ jobs:
 
       - name: Set up Pandoc
         uses: acoular/ci/.github/actions/setup-pandoc@main
-        with:
-          os: ubuntu-latest
 
       - name: Set up PortAudio
         uses: acoular/ci/.github/actions/setup-portaudio@main
-        with:
-          os: ubuntu-latest
 
       - name: Set up Graphviz
         uses: acoular/ci/.github/actions/setup-graphviz@main
-        with:
-          os: ubuntu-latest
 
       - name: Build docs
         env:
