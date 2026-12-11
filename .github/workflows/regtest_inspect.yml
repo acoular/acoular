@@ -24,9 +24,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Set up PortAudio
-        uses: ./.github/actions/setup-portaudio
-        with:
-          os: ${{ matrix.os }}
+        uses: acoular/ci/.github/actions/setup-portaudio@main
       - name: Run tests
         run: uv run python -m pytest -v --regtest-reset tests/regression
       - name: Upload results

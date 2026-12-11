@@ -3,6 +3,8 @@
 # ------------------------------------------------------------------------------
 """Unit tests for acoular.sdinput module."""
 
+import builtins
+
 import acoular as ac
 
 import pytest
@@ -80,3 +82,39 @@ def test_import_error(_mock_have_no_lib):
     del ac.config.__dict__['_traits_cache_have_sounddevice']  # remove cached property
     with pytest.raises(ImportError):
         ac.SoundDeviceSamplesGenerator()
+
+
+@pytest.mark.parametrize(
+    'error',
+    [OSError('PortAudio library not found'), RuntimeError('Error initializing PortAudio')],
+    ids=['library-missing', 'initialization-fails'],
+)
+def test_have_sounddevice_false_if_import_fails(mocker, error):
+    """Test that have_sounddevice is False if sounddevice is installed but cannot be imported.
+
+    sounddevice loads and initializes PortAudio on import. A missing library raises OSError,
+    a failed initialization raises sounddevice.PortAudioError (an Exception subclass).
+
+    Parameters
+    ----------
+    mocker : pytest_mock.MockerFixture
+        Used to make the import of sounddevice fail.
+    error : Exception
+        The exception raised by the import.
+    """
+    real_import = builtins.__import__
+
+    def failing_import(name, *args, **kwargs):
+        if name == 'sounddevice':
+            raise error
+        return real_import(name, *args, **kwargs)
+
+    mocker.patch('importlib.util.find_spec').return_value = object()  # sounddevice is installed
+    mocker.patch('builtins.__import__', side_effect=failing_import)
+    ac.config.__dict__.pop('_traits_cache_have_sounddevice', None)  # remove cached property
+    try:
+        assert ac.config.have_sounddevice is False
+        with pytest.raises(ImportError):
+            ac.SoundDeviceSamplesGenerator()
+    finally:
+        ac.config.__dict__.pop('_traits_cache_have_sounddevice', None)

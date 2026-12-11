@@ -133,7 +133,8 @@ class Config(HasStrictTraits):
     #: Boolean Flag that determines whether pylops is installed.
     have_pylops = Property()
 
-    #: Boolean Flag that determines whether sounddevice is installed.
+    #: Boolean Flag that determines whether sounddevice is installed and usable,
+    #: i.e. it can be imported, which loads and initializes the PortAudio library.
     have_sounddevice = Property()
 
     #: Boolean Flag that determines whether the package is installed.
@@ -200,7 +201,17 @@ class Config(HasStrictTraits):
 
     @cached_property
     def _get_have_sounddevice(self):
-        return self._have_module('sounddevice')
+        if not self._have_module('sounddevice'):
+            return False
+        # sounddevice loads and initializes PortAudio on import, so being installed is not
+        # enough: the import raises OSError if the PortAudio library is missing, and
+        # sounddevice.PortAudioError (derived from Exception) if PortAudio cannot be
+        # initialized, e.g. PortAudio >= 19.7 when no PulseAudio server is reachable.
+        try:
+            import sounddevice  # noqa: F401
+        except Exception:  # noqa: BLE001
+            return False
+        return True
 
     @cached_property
     def _get_have_tables(self):
