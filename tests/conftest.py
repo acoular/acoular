@@ -110,6 +110,8 @@ def _mock_have_no_lib(mocker):
 @pytest.fixture
 def setup_sounddevice_mocks(mocker):
     """Helper function to set up necessary mocks for tests."""
+    if not ac.config.have_sounddevice:
+        pytest.skip('sounddevice is not installed or PortAudio cannot be initialized')
     num = 128
     mocker.patch('sounddevice.query_devices').return_value = {
         'default_samplerate': 44100,
