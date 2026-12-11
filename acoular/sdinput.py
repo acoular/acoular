@@ -20,7 +20,10 @@ from traits.api import Any, Bool, Enum, Float, Int, Property, observe
 
 def _import_sounddevice():
     if config.have_sounddevice is False:
-        msg = 'SoundDevice library not found but is required for using the SoundDeviceSamplesGenerator class.'
+        msg = (
+            'SoundDevice library not found or PortAudio could not be initialized, '
+            'but it is required for using the SoundDeviceSamplesGenerator class.'
+        )
         raise ImportError(msg)
     import sounddevice as sd
 
