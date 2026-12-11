@@ -69,7 +69,7 @@ Acoular can be installed from [PyPI](https://pypi.org/project/acoular). It is re
     
 A second option is to install Acoular with [conda](https://docs.conda.io/en/latest/). It is recommended to install into a dedicated [conda environment](https://docs.conda.io/projects/conda/en/latest/user-guide/tasks/manage-environments.html). After activating the environment, run
 
-    conda install -c acoular acoular
+    conda install -c acoular -c conda-forge acoular
 
 For more detailed installation instructions, see the [documentation](https://acoular.org/install/index.html).
 
