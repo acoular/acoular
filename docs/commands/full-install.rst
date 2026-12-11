@@ -20,11 +20,11 @@
 
         .. code-block:: console
 
-            $ mamba install -c acoular acoular matplotlib pylops python-sounddevice
+            $ mamba install -c acoular -c conda-forge acoular matplotlib pylops python-sounddevice
 
     .. tab-item:: ``conda``
         :sync: conda
 
         .. code-block:: console
 
-            $ conda install -c acoular acoular matplotlib pylops python-sounddevice
+            $ conda install -c acoular -c conda-forge acoular matplotlib pylops python-sounddevice
