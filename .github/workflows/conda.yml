@@ -23,7 +23,8 @@ jobs:
         with:
           name: conda-build
           path: conda-pkg/
-      - name: Install anaconda-client
-        run: conda install --yes -n base anaconda-client
+      # the runner images no longer ship conda; anaconda-client also installs from PyPI
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
       - name: Upload conda package to Anaconda Cloud
-        run: conda run --no-capture-output -n base anaconda --verbose upload ./conda-pkg/noarch/*.conda
+        run: uvx --from anaconda-client anaconda --verbose upload ./conda-pkg/noarch/*.conda
