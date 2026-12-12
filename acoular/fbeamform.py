@@ -46,6 +46,7 @@ from warnings import warn as _warn
 
 # acoular imports
 from .configuration import config
+from .deprecation import deprecated_alias
 from .environments import Environment
 from .fastFuncs import beamformerFreq, calcPointSpreadFunction, calcTransfer, damasSolverGaussSeidel
 from .grids import Grid, Sector
@@ -1253,8 +1254,8 @@ class BeamformerDamasPlus(BeamformerDamas):
     #: module or within scipy.optimize respectively.
     method = Enum('NNLS', 'LP', 'LassoLars', 'OMPCV')
 
-    #: Weight factor for LassoLars method,
-    #: defaults to 0.0.
+    #: Regularization parameter for ``LassoLars`` in [0, 1], defaulting to 0.0.
+    #: See :attr:`~acoular.solvers.L1RegularizedLeastSquaresProblem.alpha`.
     # (Values in the order of 10^⁻9 should produce good results.)
     alpha = Range(0.0, 1.0, 0.0)
 
@@ -1263,10 +1264,8 @@ class BeamformerDamasPlus(BeamformerDamas):
     #: defaults to 500
     n_iter = Int(500)
 
-    #: Unit multiplier for evaluating, e.g., nPa instead of Pa.
-    #: Values are converted back before returning.
-    #: Temporary conversion may be necessary to not reach machine epsilon
-    #: within fitting method algorithms. Defaults to 1e9.
+    #: Unit multiplier used only by the linear programming method (``method='LP'``).
+    #: Values are converted back before returning. Defaults to 1e9.
     unit_mult = Float(1e9)
 
     #: A unique identifier for the beamformer, based on its properties. (read-only)
@@ -1302,17 +1301,16 @@ class BeamformerDamasPlus(BeamformerDamas):
         )
         unit = self.unit_mult
         if self.method == 'NNLS':
-            problem = LeastSquaresProblem(solver=NNLSSolver(backend='scipy'), nonnegative=True, unit_mult=unit)
+            problem = LeastSquaresProblem(solver=NNLSSolver(backend='scipy'), nonnegative=True)
         elif self.method == 'LassoLars':
             problem = L1RegularizedLeastSquaresProblem(
                 solver=LassoLarsSolver(backend_kwargs={'max_iter': self.n_iter}),
                 alpha=self.alpha,
                 nonnegative=True,
                 dictionary_scaling='unit_l2',
-                unit_mult=unit,
             )
         elif self.method == 'OMPCV':
-            problem = LeastSquaresProblem(solver=OMPCVSolver(), dictionary_scaling='unit_l2', unit_mult=unit)
+            problem = LeastSquaresProblem(solver=OMPCVSolver(), dictionary_scaling='unit_l2')
         normfactor = self.sig_loss_norm()
         param_steer_type, steer_vector = self._beamformer_params()
         for i in ind:
@@ -1616,12 +1614,17 @@ class BeamformerClean(BeamformerBase):
             self._fr[i] = 1
 
 
+@deprecated_alias({'unit_mult': None}, removal_version='27.04', defaults={'unit_mult': 1.0})
 class BeamformerCMF(BeamformerBase):
     """
     Covariance Matrix Fitting algorithm.
 
     This is not really a beamformer, but an inverse method.
     See :cite:`Yardibi2008` for details.
+
+    .. note::
+        The ``unit_mult`` attribute is deprecated and will be removed in version 27.04.
+        Setting it has no effect.
 
     The preferred way to configure the underlying inverse problem is explicit
     problem composition: attach a fully configured :class:`~acoular.solvers.LeastSquaresProblem`
@@ -1663,9 +1666,9 @@ class BeamformerCMF(BeamformerBase):
         'FISTA',
     )
 
-    #: Weight factor for L1-regularized methods, defaults to 0.0.
-    #: A fraction (0 to 1) of the smallest value for which the solution
-    #: becomes all-zero; see :meth:`~acoular.solvers.L1RegularizedLeastSquaresProblem._get_implicit_alpha`.
+    #: Regularization parameter in [0, 1], defaulting to 0.0.
+    #: ``LassoLarsBIC`` uses an information criterion to set the L1 penalty instead.
+    #: See :attr:`~acoular.solvers.L1RegularizedLeastSquaresProblem.alpha`.
     alpha = Range(0.0, 1.0, 0.0)
 
     #: Total or maximum number of iterations
@@ -1673,12 +1676,6 @@ class BeamformerCMF(BeamformerBase):
     #: tradeoff between speed and precision;
     #: defaults to 500
     n_iter = Int(500)
-
-    #: Unit multiplier for evaluating, e.g., nPa instead of Pa.
-    #: Values are converted back before returning.
-    #: Temporary conversion may be necessary to not reach machine epsilon
-    #: within fitting method algorithms. Defaults to 1e9.
-    unit_mult = Float(1)
 
     #: If True, shows the status of the PyLops solver. Only relevant in case of FISTA or
     #: Split_Bregman
@@ -1694,7 +1691,6 @@ class BeamformerCMF(BeamformerBase):
             'alpha',
             'method',
             'n_iter',
-            'unit_mult',
             'r_diag',
             'precision',
             'steer.inv_digest',
@@ -1753,34 +1749,29 @@ class BeamformerCMF(BeamformerBase):
 
         Used by :meth:`_calc` when :attr:`problem` is not explicitly provided.
         """
-        unit = self.unit_mult
         if self.method == 'Split_Bregman':
             return L1RegularizedLeastSquaresProblem(
                 solver=SplitBregmanLassoSolver(backend_kwargs={'niter_outer': self.n_iter, 'show': self.show}),
                 alpha=self.alpha,
                 dictionary_scaling='none',
-                unit_mult=unit,
             )
         if self.method == 'FISTA':
             return L1RegularizedLeastSquaresProblem(
                 solver=FISTALassoSolver(backend_kwargs={'niter': self.n_iter, 'show': self.show}),
                 alpha=self.alpha,
                 dictionary_scaling='none',
-                unit_mult=unit,
             )
         if self.method == 'fmin_l_bfgs_b':
             return LeastSquaresProblem(
                 solver=LBFGSBSolver(backend_kwargs={'maxiter': self.n_iter}),
                 nonnegative=True,
                 dictionary_scaling='none',
-                unit_mult=unit,
             )
         if self.method == 'NNLS':
             return LeastSquaresProblem(
                 solver=NNLSSolver(),
                 nonnegative=True,
                 dictionary_scaling='unit_l2',
-                unit_mult=unit,
             )
         if self.method == 'LassoLars':
             return L1RegularizedLeastSquaresProblem(
@@ -1788,19 +1779,17 @@ class BeamformerCMF(BeamformerBase):
                 alpha=self.alpha,
                 nonnegative=True,
                 dictionary_scaling='unit_l2',
-                unit_mult=unit,
             )
         if self.method == 'LassoLarsBIC':
             return L1RegularizedLeastSquaresProblem(
                 solver=LassoLarsBICSolver(backend_kwargs={'max_iter': self.n_iter}),
+                alpha=self.alpha,
                 nonnegative=True,
                 dictionary_scaling='unit_l2',
-                unit_mult=unit,
             )
         return LeastSquaresProblem(  # OMPCV
             solver=OMPCVSolver(),
             dictionary_scaling='unit_l2',
-            unit_mult=unit,
         )
 
     def _calc(self, ind):
@@ -1811,7 +1800,6 @@ class BeamformerCMF(BeamformerBase):
             A = self._build_dictionary(f[i])
             R = self._vectorize_csm(csm)
 
-            # start_value defaults to None; per-frequency warm-starting could be added here later
             result = problem.solve(A, R[:, 0])
             self._ac[i] = result.solution
             if self._collect_solver_info:

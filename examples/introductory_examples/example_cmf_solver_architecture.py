@@ -32,28 +32,25 @@ import numpy as np
 from sklearn.linear_model import LinearRegression
 
 # %%
-# A single-frequency-bin CMF problem: ``dictionary_matrix @ x = data``.
+# A single-frequency-bin CMF problem: ``dictionary @ x = data``.
 # ``A`` stands in for the steering-vector dictionary, ``data`` for one row
 # of the vectorized cross-spectral matrix.
 A = np.random.randn(40, 12)
 x_true = np.zeros(12)
 x_true[[2, 7, 11]] = [3.0, 1.5, 6]
 data = A @ x_true + 0.01 * np.random.randn(40)
-unit = 1e9
 
 
 # %%
 # Internal check, not part of the published user guide: confirming that
 # ``Problem.solve()`` matches a plain scikit-learn fit done by hand (scale
-# the dictionary columns, fit, rescale the result back out).
-A_s, scale = unit_l2_scaling(A, axis=0)
-x_old = LinearRegression(positive=True).fit(A_s, data * unit).coef_ / scale / unit
-x_new = (
-    LeastSquaresProblem(solver=NNLSSolver(), nonnegative=True, dictionary_scaling='unit_l2', unit_mult=unit)
-    .solve(A, data)
-    .solution
-)
-print('Equivalent to the old inline code:', np.allclose(x_old, x_new))
+# the dictionary columns, normalize the data, fit, then undo both scalings).
+A_scaled, dictionary_scale = unit_l2_scaling(A, axis=0)
+data_scale = np.linalg.norm(data, np.inf) or 1.0
+x_manual = LinearRegression(positive=True).fit(A_scaled, data / data_scale).coef_ / dictionary_scale * data_scale
+problem = LeastSquaresProblem(solver=NNLSSolver(), nonnegative=True, dictionary_scaling='unit_l2')
+x_problem = problem.solve(A, data).solution
+print('Equivalent to the manual fit:', np.allclose(x_manual, x_problem))
 
 # %%
 # A method's numerical library is a backend choice, not something baked
@@ -63,11 +60,8 @@ same_via_sklearn = LeastSquaresProblem(
     solver=NNLSSolver(backend='sklearn', backend_kwargs={'fit_intercept': False}),
     nonnegative=True,
     dictionary_scaling='unit_l2',
-    unit_mult=unit,
 )
-same_via_scipy = LeastSquaresProblem(
-    solver=NNLSSolver(backend='scipy'), nonnegative=True, dictionary_scaling='unit_l2', unit_mult=unit
-)
+same_via_scipy = LeastSquaresProblem(solver=NNLSSolver(backend='scipy'), nonnegative=True, dictionary_scaling='unit_l2')
 x_sklearn = same_via_sklearn.solve(A, data).solution
 x_scipy = same_via_scipy.solve(A, data).solution
 print('Same method, two backends, same answer:', np.allclose(x_sklearn, x_scipy))
@@ -78,13 +72,13 @@ print('Same method, two backends, same answer:', np.allclose(x_sklearn, x_scipy)
 # subclass of :class:`~acoular.solvers.LeastSquaresSolver` implementing
 # ``solve()`` and returning a :class:`~acoular.solvers.SolverOutput`.
 class RidgeSolver(LeastSquaresSolver):
-    def solve(self, problem, dictionary_matrix, data, start_value=None):  # noqa: ARG002
-        n = dictionary_matrix.shape[1]
-        sol = np.linalg.solve(dictionary_matrix.T @ dictionary_matrix + 0.1 * np.eye(n), dictionary_matrix.T @ data)
+    def solve(self, problem, dictionary, data):  # noqa: ARG002
+        n = dictionary.shape[1]
+        sol = np.linalg.solve(dictionary.T @ dictionary + 0.1 * np.eye(n), dictionary.T @ data)
         return SolverOutput(solution=sol)
 
 
-custom = LeastSquaresProblem(solver=RidgeSolver(), dictionary_scaling='unit_l2', unit_mult=unit)
+custom = LeastSquaresProblem(solver=RidgeSolver(), dictionary_scaling='unit_l2')
 print('Custom solver, same interface:', np.round(custom.solve(A, data).solution, 2))
 
 
@@ -100,26 +94,25 @@ def max_abs_scaling(array, axis=None):
     return array / scale, scale
 
 
-custom_scaling = LeastSquaresProblem(
-    solver=NNLSSolver(), nonnegative=True, dictionary_scaling='max_abs', unit_mult=unit
-)
+custom_scaling = LeastSquaresProblem(solver=NNLSSolver(), nonnegative=True, dictionary_scaling='max_abs')
 print('Custom scaling:', np.round(custom_scaling.solve(A, data).solution, 2))
 
 
 # %%
 # A custom backend is a function with the same
-# ``(solver, problem, dictionary_matrix, data, start_value) -> SolverOutput``
-# signature as the built-ins, registered for an existing solver family.
+# signature as the built-in backends for its solver family. For the NNLS backend below,
+# the signature is ``(dictionary, data, *, nonnegative, backend_kwargs)``.
 # (Illustrative only -- lstsq + clipping is not a correct NNLS solver.)
 
 
-def naive_nnls_backend(solver, problem, dictionary_matrix, data, start_value=None):  # noqa: ARG001
-    solution, *_ = np.linalg.lstsq(dictionary_matrix, data, rcond=None)
-    return SolverOutput(solution=np.clip(solution, 0, None))
+def naive_nnls_backend(dictionary, data, *, nonnegative, backend_kwargs):
+    kwargs = {'rcond': None, **backend_kwargs}
+    solution, *_ = np.linalg.lstsq(dictionary, data, **kwargs)
+    if nonnegative:
+        solution = np.clip(solution, 0, None)
+    return SolverOutput(solution=solution)
 
 
 register_solver_backend('nnls', 'naive', naive_nnls_backend)
-custom_backend = LeastSquaresProblem(
-    solver=NNLSSolver(backend='naive'), nonnegative=True, dictionary_scaling='unit_l2', unit_mult=unit
-)
+custom_backend = LeastSquaresProblem(solver=NNLSSolver(backend='naive'), nonnegative=True, dictionary_scaling='unit_l2')
 print('Custom backend:', np.round(custom_backend.solve(A, data).solution, 2))

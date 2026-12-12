@@ -8,6 +8,7 @@
 
     LeastSquaresSolver
     BackendDispatchSolver
+    LassoDispatchSolver
     NNLSSolver
     LassoLarsSolver
     LassoLarsBICSolver
@@ -24,6 +25,7 @@ from acoular.internal import digest
 from .backends import get_solver_backend
 from .base import SolverBase
 
+import numpy as np
 from traits.api import Dict, Property, Str, cached_property
 
 
@@ -62,28 +64,71 @@ class BackendDispatchSolver(LeastSquaresSolver):
     def _get_digest(self):
         return digest(self)
 
-    def solve(self, problem, dictionary_matrix, data, start_value=None):
+    def solve(self, problem, dictionary, data):
         """Solve the problem by dispatching to the selected registered backend.
+
+        The backend receives the dictionary and data unchanged with the signature
+        ``(dictionary, data, *, nonnegative, backend_kwargs)``.
+        Backend options are passed as a shallow copy.
+        Set an initial guess in ``backend_kwargs`` where supported.
 
         Parameters
         ----------
         problem : BaseProblem
-         Problem instance that delegates to this solver.
-        dictionary_matrix : array-like of shape (n_data, n_sources)
-            Scaled dictionary matrix for one frequency bin.
+            Problem instance that delegates to this solver. Its ``nonnegative`` flag
+            is forwarded unchanged, or ``None`` if the problem has no such flag.
+            The backend decides how to handle ``None`` and rejects unsupported values.
+        dictionary : array-like of shape (n_data, n_sources)
+            Dictionary matrix for one frequency bin.
         data : array-like of shape (n_data,)
-            Scaled measurement data for one frequency bin.
-        start_value : array-like of shape (n_sources,), optional
-            Solver-specific numerical start value.
+            Measurement data for one frequency bin.
 
         Returns
         -------
         SolverOutput
             Solved source strengths (in `.solution`) plus optional backend
-            diagnostics (in `.info`), in the scaled problem coordinates.
+            diagnostics (in `.info`), in the coordinates of the supplied inputs.
         """
         backend_func = get_solver_backend(self._family, self.backend)
-        return backend_func(self, problem, dictionary_matrix, data, start_value)
+        return backend_func(
+            dictionary,
+            data,
+            nonnegative=getattr(problem, 'nonnegative', None),
+            backend_kwargs=dict(self.backend_kwargs),
+        )
+
+
+class LassoDispatchSolver(BackendDispatchSolver):
+    """Base class for backend-dispatched Lasso solvers."""
+
+    def _get_backend_alpha(self, problem, dictionary, data):
+        """Multiply the problem's regularization parameter by the zero threshold."""
+        m = len(data)
+        corr = dictionary.conj().T @ data
+        corr = corr.real if problem.nonnegative else np.abs(corr)
+        alpha_max = max(0.0, float(np.max(corr))) / m
+        return problem.alpha * alpha_max
+
+    def solve(self, problem, dictionary, data):
+        """Dispatch the scaled inputs unchanged, along with the regularization parameter.
+
+        When the backend uses ``alpha`` to set the L1 penalty, dispatch multiplies the
+        problem's regularization parameter by the theoretical zero threshold (``alpha_max``)
+        for the uncentered, no-intercept formulation. If the backend fits an intercept,
+        the actual threshold for zero source strengths may differ. The BIC solver passes
+        the problem's regularization parameter unchanged so the backend can warn if it is
+        nonzero; the information criterion determines the L1 penalty.
+
+        The backend signature is
+        ``(dictionary, data, *, alpha, nonnegative, backend_kwargs)``.
+        Backend options are passed as a shallow copy, separate from ``alpha``.
+        For a fixed initial guess with a PyLops backend, set ``backend_kwargs['x0']``.
+        """
+        alpha = self._get_backend_alpha(problem, dictionary, data)
+        backend_func = get_solver_backend(self._family, self.backend)
+        return backend_func(
+            dictionary, data, alpha=alpha, nonnegative=problem.nonnegative, backend_kwargs=dict(self.backend_kwargs)
+        )
 
 
 class NNLSSolver(BackendDispatchSolver):
@@ -96,7 +141,7 @@ class NNLSSolver(BackendDispatchSolver):
     _backend = Str('sklearn')
 
 
-class LassoLarsSolver(BackendDispatchSolver):
+class LassoLarsSolver(LassoDispatchSolver):
     """Lasso (L1-regularized least squares) solver via LARS.
 
     Dispatches to a registered backend.
@@ -106,14 +151,19 @@ class LassoLarsSolver(BackendDispatchSolver):
     _backend = Str('sklearn')
 
 
-class LassoLarsBICSolver(BackendDispatchSolver):
-    """Lasso solver via LARS with BIC-selected regularization strength.
+class LassoLarsBICSolver(LassoDispatchSolver):
+    """Lasso solver via LARS with information-criterion selection (BIC by default).
 
-    Dispatches to a registered backend.
+    Dispatches to a registered backend, which uses the information criterion to set the
+    L1 penalty. The solver passes the problem's regularization parameter unchanged so the
+    backend can warn if it is nonzero.
     """
 
     _family = 'lasso_lars_bic'
     _backend = Str('sklearn')
+
+    def _get_backend_alpha(self, problem, dictionary, data):  # noqa: ARG002
+        return getattr(problem, 'alpha', 0.0)
 
 
 class OMPCVSolver(BackendDispatchSolver):
@@ -136,7 +186,7 @@ class LBFGSBSolver(BackendDispatchSolver):
     _backend = Str('scipy')
 
 
-class FISTALassoSolver(BackendDispatchSolver):
+class FISTALassoSolver(LassoDispatchSolver):
     """L1-regularized least squares solver via PyLops FISTA.
 
     Dispatches to a registered backend.
@@ -146,7 +196,7 @@ class FISTALassoSolver(BackendDispatchSolver):
     _backend = Str('pylops')
 
 
-class SplitBregmanLassoSolver(BackendDispatchSolver):
+class SplitBregmanLassoSolver(LassoDispatchSolver):
     """L1-regularized least squares solver via PyLops Split Bregman.
 
     Dispatches to a registered backend.

@@ -25,7 +25,7 @@ def register_solver_backend(family, backend_name, func, dependency=None):
     backend_name : str
         Name of the backend implementation, e.g. 'sklearn', 'pylops'.
     func : callable
-        Backend function with signature (solver, problem, dictionary_matrix, data, start_value).
+        Backend function with signature depending on the solver family.
     dependency : str, optional
         Name of the external package this backend requires, if any. Registration
         succeeds even if this package is not installed; only calling the backend

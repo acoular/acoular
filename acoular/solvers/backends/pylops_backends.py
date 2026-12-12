@@ -16,97 +16,104 @@ from .backends import register_solver_backend
 
 
 # ------------------------------------------------------------------------------
-def pylops_fista_lasso_backend(solver, problem, dictionary_matrix, data, start_value=None):  # noqa: ARG001
+def pylops_fista_lasso_backend(dictionary, data, *, alpha, nonnegative, backend_kwargs):
     """Solve L1-regularized least squares via PyLops FISTA.
 
-    `problem.alpha` is converted to pylops FISTA's own regularization
-    convention via :meth:`~acoular.solvers.L1RegularizedLeastSquaresProblem._get_implicit_alpha`,
-    scaled by ``2 * m`` (`m` = number of data points) to match FISTA's native
-    objective ``||Ax - y||^2 + eps * ||x||_p``, which has no ``1/(2m)`` prefactor.
-    This backend never overrides ``threshkind``, so it stays at pylops' default
-    (``'soft'``), making ``p=1`` — the L1 case the alpha conversion is derived for.
+    The backend multiplies the regularization parameter ``alpha`` by ``2 * m``
+    (``m`` is the number of data points) and passes the result as ``eps`` to
+    match FISTA's objective ``||Ax - y||^2 + eps * ||x||_p``, which has no
+    ``1/(2m)`` prefactor.
+    The conversion assumes the default ``threshkind='soft'`` (``p=1``).
 
     Parameters
     ----------
-    solver : FISTALassoSolver
-        Solver instance carrying :attr:`~acoular.solvers.FISTALassoSolver.backend_kwargs`.
-    problem : L1RegularizedLeastSquaresProblem
-        Problem instance carrying `alpha`.
-    dictionary_matrix : array-like of shape (n_data, n_sources)
+    dictionary : array-like of shape (n_data, n_sources)
         Scaled dictionary matrix for one frequency bin.
     data : array-like of shape (n_data,)
         Scaled measurement data for one frequency bin.
-    start_value : array-like of shape (n_sources,), optional
-        Unused by this backend.
+    alpha : float
+        Regularization parameter in the reference objective ``||Ax - y||² / (2m) + alpha * ||x||₁``.
+    nonnegative : bool
+        Must be false; this backend solves the unconstrained problem.
+    backend_kwargs : dict
+        Options for PyLops FISTA. ``backend_kwargs['alpha']`` is the PyLops
+        step size, not Acoular's regularization parameter.
 
     Returns
     -------
     SolverOutput
-        Solved source strengths in `.solution`; iteration/cost diagnostics in `.info`.
+        Solved source strengths in `.solution`; `.info` contains the effective iteration
+        count (``niter``) and the cost history (``cost``) for the scaled problem.
+
+    Raises
+    ------
+    ValueError
+        If ``nonnegative=True``.
     """
+    if nonnegative:
+        msg = 'PyLops FISTA does not support nonnegative=True.'
+        raise ValueError(msg)
+
     from pylops import MatrixMult
     from pylops.optimization.sparsity import fista
 
-    operator = MatrixMult(dictionary_matrix)
-    kwargs = {'tol': 1e-10, 'show': False}
-    kwargs.update(solver.backend_kwargs)
+    operator = MatrixMult(dictionary)
     m = data.shape[0]
-    eps = problem._get_implicit_alpha(dictionary_matrix, data) * 2 * m
-    solution, iterations, cost = fista(Op=operator, y=data, eps=eps, alpha=None, **kwargs)
-    return SolverOutput(solution=solution, info={'iterations': iterations, 'scaled_cost': cost})
+    eps = alpha * 2 * m
+    xinv, niter, cost = fista(Op=operator, y=data, eps=eps, **backend_kwargs)
+    return SolverOutput(solution=xinv, info={'niter': niter, 'cost': cost})
 
 
 register_solver_backend('fista_lasso', 'pylops', pylops_fista_lasso_backend, dependency='pylops')
 
 
 # ------------------------------------------------------------------------------
-def pylops_split_bregman_lasso_backend(solver, problem, dictionary_matrix, data, start_value=None):  # noqa: ARG001
+def pylops_split_bregman_lasso_backend(dictionary, data, *, alpha, nonnegative, backend_kwargs):
     """Solve L1-regularized least squares via PyLops Split Bregman.
 
-    `problem.alpha` is converted to pylops splitbregman's own regularization
-    convention via :meth:`~acoular.solvers.L1RegularizedLeastSquaresProblem._get_implicit_alpha`,
-    scaled by ``m`` (`m` = number of data points) to match this call's native
-    objective ``0.5 * ||Ax - y||^2 + alpha * ||x||_1`` (with ``mu=1``, a single
-    L1 regularizer ``alpha * Identity``, weight ``epsRL1s=[1]``).
+    The backend multiplies the regularization parameter ``alpha`` by ``m``
+    (``m`` is the number of data points) and uses the single L1 regularizer
+    ``(alpha * m) * Identity``. With ``mu=1`` and ``epsRL1s=[1]``, this matches
+    the objective ``0.5 * ||Ax - y||^2 + (alpha * m) * ||x||_1``.
 
     Parameters
     ----------
-    solver : SplitBregmanLassoSolver
-        Solver instance carrying :attr:`~acoular.solvers.SplitBregmanLassoSolver.backend_kwargs`.
-    problem : L1RegularizedLeastSquaresProblem
-        Problem instance carrying `alpha`.
-    dictionary_matrix : array-like of shape (n_data, n_sources)
+    dictionary : array-like of shape (n_data, n_sources)
         Scaled dictionary matrix for one frequency bin.
     data : array-like of shape (n_data,)
         Scaled measurement data for one frequency bin.
-    start_value : array-like of shape (n_sources,), optional
-        Unused by this backend.
+    alpha : float
+        Regularization parameter in the reference objective ``||Ax - y||² / (2m) + alpha * ||x||₁``.
+    nonnegative : bool
+        Must be false; this backend solves the unconstrained problem.
+    backend_kwargs : dict
+        Options for PyLops Split Bregman.
 
     Returns
     -------
     SolverOutput
-        Solved source strengths in `.solution`; iteration/cost diagnostics in `.info`.
+        Solved source strengths in `.solution`; `.info` contains the outer iteration
+        count (``itn_out``) and the cost history (``cost``) for the scaled problem.
+
+    Raises
+    ------
+    ValueError
+        If ``nonnegative=True``.
     """
+    if nonnegative:
+        msg = 'PyLops Split Bregman does not support nonnegative=True.'
+        raise ValueError(msg)
+
     from pylops import Identity, MatrixMult
     from pylops.optimization.sparsity import splitbregman
 
-    num_points = dictionary_matrix.shape[1]
-    operator = MatrixMult(dictionary_matrix)
+    num_points = dictionary.shape[1]
+    operator = MatrixMult(dictionary)
     m = data.shape[0]
-    regularizer = problem._get_implicit_alpha(dictionary_matrix, data) * m * Identity(num_points)
-    kwargs = {
-        'niter_inner': 5,
-        'RegsL2': None,
-        'dataregsL2': None,
-        'mu': 1.0,
-        'epsRL1s': [1],
-        'tol': 1e-10,
-        'tau': 1.0,
-        'show': False,
-    }
-    kwargs.update(solver.backend_kwargs)
-    solution, iterations, cost = splitbregman(Op=operator, RegsL1=[regularizer], y=data, **kwargs)
-    return SolverOutput(solution=solution, info={'iterations': iterations, 'scaled_cost': cost})
+    regularizer = alpha * m * Identity(num_points)
+    kwargs = {'epsRL1s': [1], **backend_kwargs}
+    xinv, itn_out, cost = splitbregman(Op=operator, RegsL1=[regularizer], y=data, **kwargs)
+    return SolverOutput(solution=xinv, info={'itn_out': itn_out, 'cost': cost})
 
 
 register_solver_backend('split_bregman_lasso', 'pylops', pylops_split_bregman_lasso_backend, dependency='pylops')

@@ -9,9 +9,11 @@
 
     sklearn_nnls_backend
     sklearn_lasso_lars_backend
-    sklearn_lasso_lars_bic_backend
+    sklearn_lasso_lars_ic_backend
     sklearn_ompcv_backend
 """
+
+from warnings import warn
 
 from acoular.solvers.base import SolverOutput
 
@@ -21,32 +23,33 @@ from sklearn.linear_model import LassoLars, LassoLarsIC, LinearRegression, Ortho
 
 
 # ------------------------------------------------------------------------------
-def sklearn_nnls_backend(solver, problem, dictionary_matrix, data, start_value=None):  # noqa: ARG001
-    """Solve non-negative least squares via scikit-learn's LinearRegression.
+def sklearn_nnls_backend(dictionary, data, *, nonnegative, backend_kwargs):
+    """Solve least squares via scikit-learn's LinearRegression.
 
-    Reproduces the current CMF NNLS behavior.
+    Reproduces the current CMF NNLS behavior with ``nonnegative=True``.
 
     Parameters
     ----------
-    solver : NNLSSolver
-        Solver instance carrying :attr:`~acoular.solvers.NNLSSolver.backend_kwargs`.
-    problem : LeastSquaresProblem
-        Problem instance carrying :attr:`~acoular.solvers.LeastSquaresProblem.nonnegative`.
-    dictionary_matrix : array-like of shape (n_data, n_sources)
+    dictionary : array-like of shape (n_data, n_sources)
         Scaled dictionary matrix for one frequency bin.
     data : array-like of shape (n_data,)
         Scaled measurement data for one frequency bin.
-    start_value : array-like of shape (n_sources,), optional
-        Unused by this backend.
+    nonnegative : bool or None
+        Whether to constrain the source strengths to be nonnegative.
+        ``None`` (no flag given by the problem) constrains them, as for NNLS.
+    backend_kwargs : dict
+        Additional options for scikit-learn's LinearRegression.
 
     Returns
     -------
     SolverOutput
-        Solved source strengths in `.solution`.
+        Solved source strengths in `.solution` and the fitted LinearRegression
+        estimator for the scaled problem in `.info['model']`.
     """
-    model = LinearRegression(positive=problem.nonnegative, **solver.backend_kwargs)
-    model.fit(dictionary_matrix, data)
-    return SolverOutput(solution=model.coef_, info={})
+    positive = True if nonnegative is None else nonnegative
+    model = LinearRegression(positive=positive, **backend_kwargs)
+    model.fit(dictionary, data)
+    return SolverOutput(solution=model.coef_, info={'model': model})
 
 
 # default backend for NNLSSolver (matches _backend's default in solver.py) --
@@ -55,43 +58,33 @@ register_solver_backend('nnls', 'sklearn', sklearn_nnls_backend, dependency='skl
 
 
 # ------------------------------------------------------------------------------
-def sklearn_lasso_lars_backend(solver, problem, dictionary_matrix, data, start_value=None):  # noqa: ARG001
+def sklearn_lasso_lars_backend(dictionary, data, *, alpha, nonnegative, backend_kwargs):
     """Solve L1-regularized least squares via scikit-learn's LassoLars.
 
-    The dictionary and data are centered (column means subtracted) before
-    computing the implicit alpha threshold and before fitting, since LassoLars's
-    objective implicitly assumes centered inputs; centering is done explicitly
-    here and ``fit_intercept=False`` is passed so scikit-learn does not center
-    a second time internally.
+    The model is fitted without an intercept, matching the uncentered objective.
 
     Parameters
     ----------
-    solver : LassoLarsSolver
-        Solver instance carrying :attr:`~acoular.solvers.LassoLarsSolver.backend_kwargs`.
-    problem : L1RegularizedLeastSquaresProblem
-        Problem instance carrying `alpha` and `nonnegative`.
-    dictionary_matrix : array-like of shape (n_data, n_sources)
+    dictionary : array-like of shape (n_data, n_sources)
         Scaled dictionary matrix for one frequency bin.
     data : array-like of shape (n_data,)
         Scaled measurement data for one frequency bin.
-    start_value : array-like of shape (n_sources,), optional
-        Unused by this backend.
+    alpha : float
+        Regularization parameter in the reference objective ``||Ax - y||² / (2m) + alpha * ||x||₁``.
+    nonnegative : bool
+        Whether to constrain the source strengths to be nonnegative.
+    backend_kwargs : dict
+        Additional options for scikit-learn's LassoLars.
 
     Returns
     -------
     SolverOutput
-        Solved source strengths in `.solution`.
+        Solved source strengths in `.solution` and the fitted LassoLars
+        estimator for the scaled problem in `.info['model']`.
     """
-    dictionary_matrix_centered = dictionary_matrix - dictionary_matrix.mean(axis=0)
-    data_centered = data - data.mean()
-    model = LassoLars(
-        alpha=problem._get_implicit_alpha(dictionary_matrix_centered, data_centered),
-        positive=problem.nonnegative,
-        fit_intercept=False,
-        **solver.backend_kwargs,
-    )
-    model.fit(dictionary_matrix_centered, data_centered)
-    return SolverOutput(solution=model.coef_, info={})
+    model = LassoLars(alpha=alpha, positive=nonnegative, fit_intercept=False, **backend_kwargs)
+    model.fit(dictionary, data)
+    return SolverOutput(solution=model.coef_, info={'model': model})
 
 
 # default (and currently only) backend for LassoLarsSolver --
@@ -100,70 +93,81 @@ register_solver_backend('lasso_lars', 'sklearn', sklearn_lasso_lars_backend, dep
 
 
 # ------------------------------------------------------------------------------
-def sklearn_lasso_lars_bic_backend(solver, problem, dictionary_matrix, data, start_value=None):  # noqa: ARG001
-    """Solve L1-regularized least squares via scikit-learn's BIC-selected LassoLarsIC.
+def sklearn_lasso_lars_ic_backend(dictionary, data, *, alpha, nonnegative, backend_kwargs):
+    """Solve L1-regularized least squares via scikit-learn's LassoLarsIC.
 
-    Reproduces the current CMF LassoLarsBIC behavior. `problem.alpha` is not used
-    here: LassoLarsIC selects its own regularization strength internally via the
-    BIC criterion, rather than taking a user-specified alpha.
+    LassoLarsIC uses an information criterion (BIC by default) to select the
+    regularization parameter rather than using the value passed by the solver.
 
     Parameters
     ----------
-    solver : LassoLarsBICSolver
-        Solver instance carrying :attr:`~acoular.solvers.LassoLarsBICSolver.backend_kwargs`.
-    problem : L1RegularizedLeastSquaresProblem
-        Problem instance carrying `nonnegative`. `alpha` is not used by this backend.
-    dictionary_matrix : array-like of shape (n_data, n_sources)
+    dictionary : array-like of shape (n_data, n_sources)
         Scaled dictionary matrix for one frequency bin.
     data : array-like of shape (n_data,)
         Scaled measurement data for one frequency bin.
-    start_value : array-like of shape (n_sources,), optional
-        Unused by this backend.
+    alpha : float
+        The problem's regularization parameter, passed unchanged by the solver.
+        The backend uses it only to warn if the value is nonzero.
+    nonnegative : bool
+        Whether to constrain the source strengths to be nonnegative.
+    backend_kwargs : dict
+        Additional options for scikit-learn's LassoLarsIC, including ``criterion``.
 
     Returns
     -------
     SolverOutput
-        Solved source strengths in `.solution`.
+        Solved source strengths in `.solution` and the fitted LassoLarsIC
+        estimator for the scaled problem in `.info['model']`.
     """
-    model = LassoLarsIC(criterion='bic', positive=problem.nonnegative, **solver.backend_kwargs)
-    model.fit(dictionary_matrix, data)
-    return SolverOutput(solution=model.coef_, info={})
+    if alpha != 0:
+        warn(
+            'For LassoLarsBIC, alpha has no effect because the selected information criterion sets the penalty. See '
+            'https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.LassoLarsIC.html',
+            stacklevel=5,
+        )
+    kwargs = {'criterion': 'bic', **backend_kwargs}
+    model = LassoLarsIC(positive=nonnegative, **kwargs)
+    model.fit(dictionary, data)
+    return SolverOutput(solution=model.coef_, info={'model': model})
 
 
 # default (and currently only) backend for LassoLarsBICSolver --
 # required to reproduce legacy CMF LassoLarsBIC behavior exactly
-register_solver_backend('lasso_lars_bic', 'sklearn', sklearn_lasso_lars_bic_backend, dependency='sklearn')
+register_solver_backend('lasso_lars_bic', 'sklearn', sklearn_lasso_lars_ic_backend, dependency='sklearn')
 
 
 # ------------------------------------------------------------------------------
-def sklearn_ompcv_backend(solver, problem, dictionary_matrix, data, start_value=None):  # noqa: ARG001
+def sklearn_ompcv_backend(dictionary, data, *, nonnegative, backend_kwargs):
     """Solve via scikit-learn's cross-validated Orthogonal Matching Pursuit.
-
-    Reproduces the current CMF OMPCV behavior. Unlike the other sklearn-backed
-    families, this algorithm has no non-negativity option, so `problem.nonnegative`
-    is not used here.
 
     Parameters
     ----------
-    solver : OMPCVSolver
-        Solver instance carrying :attr:`~acoular.solvers.OMPCVSolver.backend_kwargs`.
-    problem : LeastSquaresProblem
-        Unused by this backend; OMPCV has no non-negativity constraint to apply.
-    dictionary_matrix : array-like of shape (n_data, n_sources)
+    dictionary : array-like of shape (n_data, n_sources)
         Scaled dictionary matrix for one frequency bin.
     data : array-like of shape (n_data,)
         Scaled measurement data for one frequency bin.
-    start_value : array-like of shape (n_sources,), optional
-        Unused by this backend.
+    nonnegative : bool or None
+        Must be False or ``None``; OMPCV does not support a non-negativity constraint.
+    backend_kwargs : dict
+        Additional options for scikit-learn's OrthogonalMatchingPursuitCV.
 
     Returns
     -------
     SolverOutput
-        Solved source strengths in `.solution`.
+        Solved source strengths in `.solution` and the fitted
+        OrthogonalMatchingPursuitCV estimator for the scaled problem in `.info['model']`.
+
+    Raises
+    ------
+    ValueError
+        If ``nonnegative=True``.
     """
-    model = OrthogonalMatchingPursuitCV(**solver.backend_kwargs)
-    model.fit(dictionary_matrix, data)
-    return SolverOutput(solution=model.coef_, info={})
+    if nonnegative:
+        msg = 'scikit-learn OMPCV does not support nonnegative=True.'
+        raise ValueError(msg)
+    model = OrthogonalMatchingPursuitCV(**backend_kwargs)
+    model.fit(dictionary, data)
+    return SolverOutput(solution=model.coef_, info={'model': model})
 
 
 # default (and currently only) backend for OMPCVSolver --

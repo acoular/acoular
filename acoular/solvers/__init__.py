@@ -22,6 +22,7 @@
     SolverBase
     LeastSquaresSolver
     BackendDispatchSolver
+    LassoDispatchSolver
     LBFGSBSolver
     FISTALassoSolver
     SplitBregmanLassoSolver
@@ -48,6 +49,7 @@ from .scalings import available_problem_scalings, get_problem_scaling, register_
 from .solver import (
     BackendDispatchSolver,
     FISTALassoSolver,
+    LassoDispatchSolver,
     LassoLarsBICSolver,
     LassoLarsSolver,
     LBFGSBSolver,
@@ -63,6 +65,7 @@ __all__ = [
     'FISTALassoSolver',
     'L1RegularizedLeastSquaresProblem',
     'LBFGSBSolver',
+    'LassoDispatchSolver',
     'LassoLarsBICSolver',
     'LassoLarsSolver',
     'LeastSquaresProblem',

@@ -104,11 +104,11 @@ Built-in Methods
    * - ``'LassoLars'``
      - :class:`~acoular.solvers.LassoLarsSolver`
      - Yes
-     - L1 penalty, strength set via :attr:`~acoular.fbeamform.BeamformerCMF.alpha`
+     - L1 penalty using the regularization parameter :attr:`~acoular.fbeamform.BeamformerCMF.alpha`
    * - ``'LassoLarsBIC'``
      - :class:`~acoular.solvers.LassoLarsBICSolver`
      - Yes
-     - L1 penalty, strength selected automatically via BIC
+     - L1 penalty selected by BIC
    * - ``'OMPCV'``
      - :class:`~acoular.solvers.OMPCVSolver`
      - No
@@ -120,11 +120,17 @@ Built-in Methods
    * - ``'FISTA'``
      - :class:`~acoular.solvers.FISTALassoSolver`
      - No
-     - L1 penalty, strength set via :attr:`~acoular.fbeamform.BeamformerCMF.alpha`
+     - L1 penalty using the regularization parameter :attr:`~acoular.fbeamform.BeamformerCMF.alpha`
    * - ``'Split_Bregman'``
      - :class:`~acoular.solvers.SplitBregmanLassoSolver`
      - No
-     - L1 penalty, strength set via :attr:`~acoular.fbeamform.BeamformerCMF.alpha`
+     - L1 penalty using the regularization parameter :attr:`~acoular.fbeamform.BeamformerCMF.alpha`
+
+When a solver uses ``alpha`` to set the L1 penalty, it multiplies the value
+by the zero threshold described in
+:class:`~acoular.solvers.L1RegularizedLeastSquaresProblem`. The
+``'LassoLarsBIC'`` solver passes ``alpha`` unchanged so the backend can warn
+if it is nonzero; BIC sets the L1 penalty instead.
 
 
 Custom Solvers
@@ -157,7 +163,7 @@ Writing a New Solver
 
 A solver only needs to subclass :class:`~acoular.solvers.LeastSquaresSolver`
 and implement :meth:`~acoular.solvers.SolverBase.solve` with the signature
-``solve(self, problem, dictionary_matrix, data, start_value=None)``,
+``solve(self, problem, dictionary, data)``,
 returning a :class:`~acoular.solvers.SolverOutput`. The resulting solver is
 attached the same way the built-in solvers are, via the ``solver`` argument
 of :class:`~acoular.solvers.LeastSquaresProblem` or
@@ -168,11 +174,11 @@ of :class:`~acoular.solvers.LeastSquaresProblem` or
    :end-before: # %%
 
 ``solve`` receives the already-scaled dictionary matrix and data for one
-frequency bin. Scaling is handled by the attached
-:class:`~acoular.solvers.LeastSquaresProblem` or
-:class:`~acoular.solvers.L1RegularizedLeastSquaresProblem`, not by the
-solver itself. It must return the solved source strengths in
-:attr:`~acoular.solvers.SolverOutput.solution`; any backend-specific
+frequency bin. The problem scales the dictionary columns according to
+``dictionary_scaling`` and divides the data by its infinity norm (using a
+factor of 1 for zero data). The solver returns source strengths in the scaled
+coordinates in :attr:`~acoular.solvers.SolverOutput.solution`, and the problem
+undoes both scalings to recover the original coordinates. Backend-specific
 diagnostics can be returned via :attr:`~acoular.solvers.SolverOutput.info`.
 
 For a solver that should support multiple interchangeable backends the way

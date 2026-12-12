@@ -55,22 +55,17 @@ class SolverBase(ABCHasStrictTraits):
         return digest(self)
 
     @abstractmethod
-    def solve(self, problem, dictionary_matrix, data, start_value=None):
+    def solve(self, problem, dictionary, data):
         """Solve the inverse problem for one frequency bin.
-
-        The optional *start_value* is passed to solver implementations that can
-        use a numerical start value. Its interpretation is solver-specific.
 
         Parameters
         ----------
         problem : BaseProblem
             Problem instance that delegates to this solver.
-        dictionary_matrix : array-like of shape (n_data, n_sources)
+        dictionary : array-like of shape (n_data, n_sources)
             Scaled dictionary matrix for one frequency bin.
         data : array-like of shape (n_data,)
             Scaled measurement data for one frequency bin.
-        start_value : array-like of shape (n_sources,), optional
-            Solver-specific numerical start value.
 
         Returns
         -------

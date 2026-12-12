@@ -11,6 +11,11 @@ Upcoming
 
     - use new Acoular themeing for the docs and examples
 
+**Internal**
+
+    - deprecates the ``unit_mult`` attribute of :class:`~acoular.fbeamform.BeamformerCMF`; setting it has no effect and raises a :class:`DeprecationWarning` (will be removed in version 27.04)
+    - :func:`~acoular.deprecation.deprecated_alias` supports traits removed without replacement
+
 **Bugfixes**
 
     - fixes the sign of the radial Mach number in :class:`~acoular.tbeamform.BeamformerTimeTraj` (and derived classes) used for ``conv_amp=True``, which is now consistent with :class:`~acoular.sources.MovingPointSource`; results of the trajectory beamformers with ``conv_amp=True`` change

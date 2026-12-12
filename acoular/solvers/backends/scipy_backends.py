@@ -19,29 +19,37 @@ from scipy.optimize import fmin_l_bfgs_b, nnls
 
 
 # ------------------------------------------------------------------------------
-def scipy_nnls_backend(solver, problem, dictionary_matrix, data, start_value=None):  # noqa: ARG001
+def scipy_nnls_backend(dictionary, data, *, nonnegative, backend_kwargs):
     """Solve non-negative least squares via :func:`scipy.optimize.nnls`.
 
     Parameters
     ----------
-    solver : NNLSSolver
-        Solver instance carrying :attr:`~acoular.solvers.NNLSSolver.backend_kwargs`.
-    problem : BaseProblem
-        Unused by this backend; :func:`scipy.optimize.nnls` is always non-negative.
-    dictionary_matrix : array-like of shape (n_data, n_sources)
+    dictionary : array-like of shape (n_data, n_sources)
         Scaled dictionary matrix for one frequency bin.
     data : array-like of shape (n_data,)
         Scaled measurement data for one frequency bin.
-    start_value : array-like of shape (n_sources,), optional
-        Unused by this backend.
+    nonnegative : bool or None
+        Must be True or ``None``; SciPy NNLS always constrains the source strengths
+        to be nonnegative.
+    backend_kwargs : dict
+        Additional options for :func:`scipy.optimize.nnls`.
 
     Returns
     -------
     SolverOutput
-        Solved source strengths in `.solution`.
+        Solved source strengths in `.solution` and the 2-norm of the residual
+        in scaled problem coordinates in `.info['rnorm']`.
+
+    Raises
+    ------
+    ValueError
+        If ``nonnegative=False``.
     """
-    solution, residual = nnls(dictionary_matrix, data, **solver.backend_kwargs)
-    return SolverOutput(solution=solution, info={})
+    if nonnegative is False:
+        msg = 'SciPy NNLS does not support nonnegative=False.'
+        raise ValueError(msg)
+    x, rnorm = nnls(dictionary, data, **backend_kwargs)
+    return SolverOutput(solution=x, info={'rnorm': rnorm})
 
 
 # second registered backend for 'nnls', alongside sklearn_backends.py's 'sklearn' one
@@ -49,55 +57,47 @@ register_solver_backend('nnls', 'scipy', scipy_nnls_backend, dependency='scipy')
 
 
 # ------------------------------------------------------------------------------
-def scipy_lbfgsb_backend(solver, problem, dictionary_matrix, data, start_value=None):
+def scipy_lbfgsb_backend(dictionary, data, *, nonnegative, backend_kwargs):
     """Solve via scipy's L-BFGS-B constrained optimizer.
 
     Reproduces the current CMF fmin_l_bfgs_b behavior.
 
     Parameters
     ----------
-    solver : LBFGSBSolver
-        Solver instance carrying :attr:`~acoular.solvers.LBFGSBSolver.backend_kwargs`.
-    problem : LeastSquaresProblem
-        Problem instance carrying `nonnegative`.
-    dictionary_matrix : array-like of shape (n_data, n_sources)
+    dictionary : array-like of shape (n_data, n_sources)
         Scaled dictionary matrix for one frequency bin.
     data : array-like of shape (n_data,)
         Scaled measurement data for one frequency bin.
-    start_value : array-like of shape (n_sources,), optional
-        Initial guess. Defaults to an all-ones vector if not given.
+    nonnegative : bool or None
+        Whether to constrain the source strengths to be nonnegative by default.
+        ``None`` (no flag given by the problem) leaves them unconstrained.
+    backend_kwargs : dict
+        Additional options for :func:`scipy.optimize.fmin_l_bfgs_b`.
+        An explicit ``bounds`` option overrides the bounds derived from ``nonnegative``.
+        Set ``x0`` to override the initial guess, which defaults to an all-ones
+        vector in scaled problem coordinates.
 
     Returns
     -------
     SolverOutput
-        Solved source strengths in `.solution`; iteration count, convergence
-        status, and objective value diagnostics in `.info`.
+        Solved source strengths in `.solution`. `.info` contains the return values
+        of :func:`scipy.optimize.fmin_l_bfgs_b` under their documented names: the
+        objective value at the minimum (``f``) and the information dictionary
+        (``d``), passed unchanged. Both refer to the scaled problem.
     """
-    num_points = dictionary_matrix.shape[1]
+    num_points = dictionary.shape[1]
     data_column = data[:, np.newaxis]
 
     def function(x):
-        func = x.T @ dictionary_matrix.T @ dictionary_matrix @ x - 2 * data.T @ dictionary_matrix @ x + data.T @ data
-        der = 2 * dictionary_matrix.T @ dictionary_matrix @ x.T[:, np.newaxis] - 2 * dictionary_matrix.T @ data_column
+        func = x.T @ dictionary.T @ dictionary @ x - 2 * data.T @ dictionary @ x + data.T @ data
+        der = 2 * dictionary.T @ dictionary @ x.T[:, np.newaxis] - 2 * dictionary.T @ data_column
         return func, der[:, 0]
 
-    x0 = start_value if start_value is not None else np.ones(num_points)
-    lower = 0.0 if problem.nonnegative else -np.inf
+    lower = 0.0 if nonnegative else -np.inf
     bounds = np.tile((lower, np.inf), (num_points, 1))
-    kwargs = {
-        'fprime': None,
-        'approx_grad': 0,
-        'bounds': bounds,
-        'm': 10,
-        'factr': 10000000.0,
-        'pgtol': 1e-05,
-        'epsilon': 1e-08,
-        'maxfun': 15000,
-        'maxls': 20,
-    }
-    kwargs.update(solver.backend_kwargs)
-    solution, yval, info = fmin_l_bfgs_b(function, x0, **kwargs)
-    return SolverOutput(solution=solution, info={'nit': info['nit'], 'warnflag': info['warnflag'], 'scaled_yval': yval})
+    kwargs = {'x0': np.ones(num_points), 'bounds': bounds, **backend_kwargs}
+    x, f, d = fmin_l_bfgs_b(function, **kwargs)
+    return SolverOutput(solution=x, info={'f': f, 'd': d})
 
 
 register_solver_backend('lbfgsb', 'scipy', scipy_lbfgsb_backend, dependency='scipy')
