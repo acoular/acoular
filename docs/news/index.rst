@@ -18,6 +18,8 @@ Upcoming
       and :class:`~acoular.environments.Environment` without changing digest values
     - centralizes the disk-cache policy for :class:`~acoular.spectra.PowerSpectra`;
       imported spectra continue to bypass disk caching
+    - deprecates the ``unit_mult`` attribute of :class:`~acoular.fbeamform.BeamformerCMF`; setting it has no effect and raises a :class:`DeprecationWarning` (will be removed in version 27.04)
+    - :func:`~acoular.deprecation.deprecated_alias` supports traits removed without replacement
 
 **Bugfixes**
 
