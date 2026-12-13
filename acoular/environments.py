@@ -376,11 +376,8 @@ class FlowFieldImport(FlowField):
     #: Each row of the 2-D numpy array holds the values at one point in 3-D space.
     _velocity_components = CArray(dtype=float)
 
-    #: Delauny triangulation
+    #: Delaunay triangulation
     _tri = Instance(Delaunay)
-
-    # To Do: find alternatives for checksum,
-    # since this will be changed in TimeSamples in the future as well...
 
     # Checksum over first data entries of all coordinates
     _xyzchecksum = Property(depends_on=['_coordinates'])
@@ -416,7 +413,7 @@ class FlowFieldImport(FlowField):
         self._load_flowdata_and_triangulate()
 
     def _load_flowdata_and_triangulate(self):
-        # Loads flow data from :attr:`.h5 file<file>`. Only for internal use.
+        # Loads flow data from .h5 file. Only for internal use.
         self._coordinates = self._h5f.get_data_by_reference('coordinates')[:]
         self._velocity_components = self._h5f.get_data_by_reference('velocity_components')[:]
         # triangulate points in _coordinates
