@@ -1726,7 +1726,7 @@ class BeamformerCMF(BeamformerBase):
             )
         if self.method == 'FISTA':
             return L1RegularizedLeastSquaresProblem(
-                solver=FISTALassoSolver(backend_kwargs={'niter': self.n_iter, 'show': self.show}),
+                solver=FISTALassoSolver(n_iter=self.n_iter, backend_kwargs={'show': self.show}),
                 alpha=self.alpha,
                 dictionary_scaling='none',
             )

@@ -26,7 +26,7 @@ from .backends import get_solver_backend
 from .base import SolverBase
 
 import numpy as np
-from traits.api import Dict, Property, Str
+from traits.api import Dict, Int, Property, Str
 
 
 class LeastSquaresSolver(SolverBase):
@@ -183,13 +183,37 @@ class LBFGSBSolver(BackendDispatchSolver):
 
 
 class FISTALassoSolver(LassoDispatchSolver):
-    """L1-regularized least squares solver via PyLops FISTA.
+    """L1-regularized least squares solver via FISTA.
 
     Dispatches to a registered backend.
     """
 
     _family = 'fista_lasso'
     _backend = Str('pylops')
+
+    #: Maximum number of iterations. Passed to the backend as the ``n_iter``
+    #: argument; backends map it to their native parameter (PyLops FISTA: ``niter``).
+    n_iter = Int(10)
+
+    #: Unique identifier for this solver configuration. (read-only)
+    digest = Property(fget=AcoularBase._get_digest, depends_on=['_backend', 'backend_kwargs', 'n_iter'])
+
+    def solve(self, problem, dictionary, data):
+        """Dispatch with :attr:`n_iter` as its own backend argument.
+
+        The backend signature for the ``'fista_lasso'`` family is
+        ``(dictionary, data, alpha, nonnegative, n_iter, backend_kwargs)``.
+        """
+        alpha = self._get_backend_alpha(problem, dictionary, data)
+        backend_func = get_solver_backend(self._family, self.backend)
+        return backend_func(
+            dictionary,
+            data,
+            alpha=alpha,
+            nonnegative=problem.nonnegative,
+            n_iter=self.n_iter,
+            backend_kwargs=dict(self.backend_kwargs),
+        )
 
 
 class SplitBregmanLassoSolver(LassoDispatchSolver):

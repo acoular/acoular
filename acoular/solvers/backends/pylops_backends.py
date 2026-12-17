@@ -16,7 +16,7 @@ from .backends import register_solver_backend
 
 
 # ------------------------------------------------------------------------------
-def pylops_fista_lasso_backend(dictionary, data, alpha, nonnegative, backend_kwargs):
+def pylops_fista_lasso_backend(dictionary, data, alpha, nonnegative, n_iter, backend_kwargs):
     """Solve L1-regularized least squares via PyLops FISTA.
 
     The backend multiplies the regularization parameter ``alpha`` by ``2 * m``
@@ -35,6 +35,8 @@ def pylops_fista_lasso_backend(dictionary, data, alpha, nonnegative, backend_kwa
         Regularization parameter in the reference objective ``||Ax - y||² / (2m) + alpha * ||x||₁``.
     nonnegative : bool
         Must be false; this backend solves the unconstrained problem.
+    n_iter : int
+        Maximum number of iterations; mapped to PyLops' ``niter``.
     backend_kwargs : dict
         Options for PyLops FISTA. ``backend_kwargs['alpha']`` is the PyLops
         step size, not Acoular's regularization parameter.
@@ -60,7 +62,7 @@ def pylops_fista_lasso_backend(dictionary, data, alpha, nonnegative, backend_kwa
     operator = MatrixMult(dictionary)
     m = data.shape[0]
     eps = alpha * 2 * m
-    xinv, niter, cost = fista(Op=operator, y=data, eps=eps, **backend_kwargs)
+    xinv, niter, cost = fista(Op=operator, y=data, eps=eps, niter=n_iter, **backend_kwargs)
     return SolverOutput(solution=xinv, info={'niter': niter, 'cost': cost})
 
 
