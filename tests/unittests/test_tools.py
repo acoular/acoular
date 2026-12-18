@@ -8,14 +8,17 @@ import pytest
 from pytest_cases import parametrize
 
 
-def test_c_air_value():
-    t = 20
-    h = 10
-    p = 101325
-    c_co2 = 0.04
-    expected_speed_of_sound = 343.49100070169663
-    calculated_speed_of_sound = c_air(t, h, p, c_co2)
-    assert np.isclose(calculated_speed_of_sound, expected_speed_of_sound)
+@parametrize(
+    't, h, p, expected',
+    [
+        # Cramer Eq. (15) with Davis saturation vapor pressure and 0.04% CO2.
+        (20, 10, 101325, 343.485011883),
+        (30, 100, 101325, 351.469756906),
+        (30, 100, 74000, 352.304138075),
+    ],
+)
+def test_c_air_value(t, h, p, expected):
+    assert c_air(t, h, p, co2=0.04) == pytest.approx(expected, abs=1e-6)
 
 
 @parametrize(

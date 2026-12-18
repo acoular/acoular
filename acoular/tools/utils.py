@@ -228,8 +228,8 @@ def mole_fraction_of_water_vapor(h, t, p=101325):
     r"""Mole fraction of water vapor in the air for real gases.
 
     Calculates the mole fraction of water vapor in air from the relative humidity,
-    based on the equations provided in the appendix of :cite:`Cramer1993` and
-    the enhancement factors from :cite:`Davis1992`.
+    based on the equations in the appendix of :cite:`Cramer1993`, with saturation
+    vapor pressure coefficients from :cite:`Davis1992`.
 
     Parameters
     ----------
@@ -254,12 +254,13 @@ def mole_fraction_of_water_vapor(h, t, p=101325):
 
     where:
       - :math:`h` is the relative humidity as a fraction [0,1].
-      - :math:`f` is the enhancement factor:
+      - :math:`f` is the enhancement factor, with :math:`p` in Pa and
+        :math:`t_\mathrm{C} = t - 273.15` in °C:
 
         .. math::
-            f = 1.00062 + 3.14 \times 10^{-8} \cdot p + 5.6 \times 10^{-7} \cdot t^2.
+            f = 1.00062 + 3.14 \times 10^{-8} \cdot p + 5.6 \times 10^{-7} \cdot t_\mathrm{C}^2.
 
-      - :math:`p_{sv}` is the saturation vapor pressure of water vapor in air:
+      - :math:`p_{sv}` is the saturation vapor pressure in Pa, with :math:`t` in K:
 
         .. math::
             p_{sv} = \exp(A \cdot t^2 + B \cdot t + C + \frac{D}{t}),
@@ -273,7 +274,8 @@ def mole_fraction_of_water_vapor(h, t, p=101325):
             D = -6.3431645 \times 10^3.
 
     """
-    f = 1.00062 + 3.14 * 10 ** (-8) * p + 5.6 * 10 ** (-7) * t**2  # enhancement factor
+    t_celsius = t - 273.15
+    f = 1.00062 + 3.14e-8 * p + 5.6e-7 * t_celsius**2  # enhancement factor
     # Saturation vapor pressure using updated coefficients from Davis (1992)
     A = 1.2378847 * 10 ** (-5)  # noqa: N806
     B = -1.9121316 * 10 ** (-2)  # noqa: N806
