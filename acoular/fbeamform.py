@@ -47,6 +47,7 @@ from warnings import warn as _warn
 # acoular imports
 from .base import AcoularBase
 from .configuration import config
+from .deprecation import deprecated_alias
 from .environments import Environment
 from .fastFuncs import beamformerFreq, calcPointSpreadFunction, calcTransfer, damasSolverGaussSeidel
 from .grids import Grid, Sector
@@ -54,12 +55,23 @@ from .h5cache import H5cache
 from .h5files import H5CacheFileBase
 from .internal import digest
 from .microphones import MicGeom
+from .solvers import (
+    FISTALassoSolver,
+    L1RegularizedLeastSquaresProblem,
+    LassoLarsBICSolver,
+    LassoLarsSolver,
+    LBFGSBSolver,
+    LeastSquaresProblem,
+    NNLSSolver,
+    OMPCVSolver,
+    SplitBregmanLassoSolver,
+)
 from .spectra import PowerSpectra
 from .tfastfuncs import _steer_I, _steer_II, _steer_III, _steer_IV
 
 import numpy as np
 import scipy.linalg as spla
-from scipy.optimize import fmin_l_bfgs_b, linprog, nnls, shgo
+from scipy.optimize import fmin_l_bfgs_b, linprog, shgo
 from traits.api import (
     Any,
     Bool,
@@ -328,6 +340,15 @@ class BeamformerBase(AcoularBase):
     digest = Property(fget=AcoularBase._get_digest, depends_on=BEAMFORMER_BASE_DIGEST_DEPENDENCIES)
 
     # private traits
+    #: Collect solver diagnostics for future solver runs if supported by the respective beamformer.
+    #: Disabling collection clears existing diagnostics without invalidating numerical results.
+    _collect_solver_info = Bool(False, transient=True)
+
+    #: Holds the solver info per frequency index.
+    #: Values retain their backend-specific scaling.
+    #: This mapping is not persisted in the H5 cache.
+    _solver_info = Dict(key_trait=Int, value_trait=Dict, transient=True)
+
     #: beamforming result
     _ac = Any()
     #: flag for beamforming result at frequency index
@@ -336,6 +357,15 @@ class BeamformerBase(AcoularBase):
     _f = CArray(dtype='float64')
     #: number of frequencies
     _numfreq = Int()
+
+    @observe('digest')
+    def _reset_solver_info(self, event):  # noqa: ARG002
+        self._solver_info.clear()
+
+    @observe('_collect_solver_info')
+    def _reset_solver_info_if_disabled(self, event):
+        if not event.new:
+            self._solver_info.clear()
 
     def _get_filecache(self):
         """
@@ -1203,8 +1233,8 @@ class BeamformerDamasPlus(BeamformerDamas):
     #: module or within scipy.optimize respectively.
     method = Enum('NNLS', 'LP', 'LassoLars', 'OMPCV')
 
-    #: Weight factor for LassoLars method,
-    #: defaults to 0.0.
+    #: Regularization parameter for ``LassoLars`` in [0, 1], defaulting to 0.0.
+    #: See :attr:`~acoular.solvers.L1RegularizedLeastSquaresProblem.alpha`.
     # (Values in the order of 10^⁻9 should produce good results.)
     alpha = Range(0.0, 1.0, 0.0)
 
@@ -1213,10 +1243,8 @@ class BeamformerDamasPlus(BeamformerDamas):
     #: defaults to 500
     n_iter = Int(500)
 
-    #: Unit multiplier for evaluating, e.g., nPa instead of Pa.
-    #: Values are converted back before returning.
-    #: Temporary conversion may be necessary to not reach machine epsilon
-    #: within fitting method algorithms. Defaults to 1e9.
+    #: Unit multiplier used only by the linear programming method (``method='LP'``).
+    #: Values are converted back before returning. Defaults to 1e9.
     unit_mult = Float(1e9)
 
     #: A unique identifier for the beamformer, based on its properties. (read-only)
@@ -1248,6 +1276,17 @@ class BeamformerDamasPlus(BeamformerDamas):
             steer=self.steer, calcmode=self.calcmode, precision=self.psf_precision, cached=self.cached
         )
         unit = self.unit_mult
+        if self.method == 'NNLS':
+            problem = LeastSquaresProblem(solver=NNLSSolver(backend='scipy'), nonnegative=True)
+        elif self.method == 'LassoLars':
+            problem = L1RegularizedLeastSquaresProblem(
+                solver=LassoLarsSolver(backend_kwargs={'max_iter': self.n_iter}),
+                alpha=self.alpha,
+                nonnegative=True,
+                dictionary_scaling='unit_l2',
+            )
+        elif self.method == 'OMPCV':
+            problem = LeastSquaresProblem(solver=OMPCVSolver(), dictionary_scaling='unit_l2')
         normfactor = self.sig_loss_norm()
         param_steer_type, steer_vector = self._beamformer_params()
         for i in ind:
@@ -1262,13 +1301,11 @@ class BeamformerDamasPlus(BeamformerDamas):
             if self.r_diag:  # set (unphysical) negative output values to 0
                 indNegSign = np.sign(y) < 0
                 y[indNegSign] = 0.0
-            y *= unit
             p.freq = f[i]
             psf = p.psf[:]
 
-            if self.method == 'NNLS':
-                self._ac[i] = nnls(psf, y)[0] / unit
-            elif self.method == 'LP':  # linear programming (Dougherty)
+            if self.method == 'LP':  # linear programming (Dougherty)
+                y *= unit
                 if self.r_diag:
                     _warn(
                         'Linear programming solver may fail when CSM main '
@@ -1279,31 +1316,10 @@ class BeamformerDamasPlus(BeamformerDamas):
                 cT = -1 * psf.sum(1)  # turn the minimization into a maximization
                 self._ac[i] = linprog(c=cT, A_ub=psf, b_ub=y).x / unit  # defaults to simplex method and non-negative x
             else:
-                LassoLars, OrthogonalMatchingPursuitCV = _get_sklearn_linear_model(
-                    'LassoLars',
-                    'OrthogonalMatchingPursuitCV',
-                )
-                if self.method == 'LassoLars':
-                    model = LassoLars(alpha=self.alpha * unit, max_iter=self.n_iter, positive=True)
-                elif self.method == 'OMPCV':
-                    model = OrthogonalMatchingPursuitCV()
-                else:
-                    msg = f'Method {self.method} not implemented.'
-                    raise NotImplementedError(msg)
-                model.normalize = False
-                # from sklearn 1.2, normalize=True does not work the same way anymore and the
-                # pipeline approach with StandardScaler does scale in a different way, thus we
-                # monkeypatch the code and normalize ourselves to make results the same over
-                # different sklearn versions
-                norms = spla.norm(psf, axis=0)
-                # get rid of annoying sklearn warnings that appear
-                # for sklearn<1.2 despite any settings
-                with warnings.catch_warnings():
-                    warnings.simplefilter('ignore', category=FutureWarning)
-                    # normalized psf
-                    model.fit(psf / norms, y)
-                # recover normalization in the coef's
-                self._ac[i] = model.coef_[:] / norms / unit
+                result = problem.solve(psf, y)
+                self._ac[i] = result.solution
+                if self._collect_solver_info:
+                    self._solver_info[i] = result.info
             self._fr[i] = 1
 
 
@@ -1566,19 +1582,49 @@ class BeamformerClean(BeamformerBase):
             self._fr[i] = 1
 
 
+@deprecated_alias({'unit_mult': None}, removal_version='27.04', defaults={'unit_mult': 1.0})
 class BeamformerCMF(BeamformerBase):
     """
     Covariance Matrix Fitting algorithm.
 
     This is not really a beamformer, but an inverse method.
     See :cite:`Yardibi2008` for details.
+
+    .. note::
+        The ``unit_mult`` attribute is deprecated and will be removed in version 27.04.
+        Setting it has no effect.
+
+    The preferred way to configure the underlying inverse problem is explicit
+    problem composition: attach a fully configured :class:`~acoular.solvers.LeastSquaresProblem`
+    (or :class:`~acoular.solvers.L1RegularizedLeastSquaresProblem`) instance, which
+    in turn owns its solver, via :attr:`problem`:
+
+    >>> from acoular.solvers import L1RegularizedLeastSquaresProblem
+    >>> bf = BeamformerCMF(
+    ...     problem=L1RegularizedLeastSquaresProblem(
+    ...         alpha=0.5,
+    ...         nonnegative=True,
+    ...         dictionary_scaling='unit_l2',
+    ...         solver=some_configured_solver,
+    ...     ),
+    ... )  # doctest: +SKIP
+
+    Concrete solver backends are implemented and used by `_calc`. If :attr:`problem`
+    is not explicitly set, a default is derived from the built-in :attr:`method` trait
+    (and related traits such as :attr:`alpha`, :attr:`n_iter`, and :attr:`show`) for
+    backward compatibility.
     """
+
+    #: Optional problem/solver abstraction. If not set, `_calc` derives a default
+    #: from the legacy :attr:`method` configuration.
+    problem = Instance(LeastSquaresProblem)
 
     #: Type of fit method to be used ('LassoLars', 'LassoLarsBIC',
     #: 'OMPCV' or 'NNLS', defaults to 'LassoLars').
     #: These methods are implemented in
     #: the `scikit-learn <http://scikit-learn.org/stable/user_guide.html>`_
-    #: module.
+    #: module. ``NNLS`` fits without an intercept, so its maps may differ
+    #: from earlier results that allowed a fitted intercept.
     method = Enum(
         'LassoLars',
         'LassoLarsBIC',
@@ -1589,9 +1635,9 @@ class BeamformerCMF(BeamformerBase):
         'FISTA',
     )
 
-    #: Weight factor for LassoLars method,
-    #: defaults to 0.0.
-    #: (Use values in the order of 10^⁻9 for good results.)
+    #: Regularization parameter in [0, 1], defaulting to 0.0.
+    #: ``LassoLarsBIC`` uses an information criterion to set the L1 penalty instead.
+    #: See :attr:`~acoular.solvers.L1RegularizedLeastSquaresProblem.alpha`.
     alpha = Range(0.0, 1.0, 0.0)
 
     #: Total or maximum number of iterations
@@ -1599,12 +1645,6 @@ class BeamformerCMF(BeamformerBase):
     #: tradeoff between speed and precision;
     #: defaults to 500
     n_iter = Int(500)
-
-    #: Unit multiplier for evaluating, e.g., nPa instead of Pa.
-    #: Values are converted back before returning.
-    #: Temporary conversion may be necessary to not reach machine epsilon
-    #: within fitting method algorithms. Defaults to 1e9.
-    unit_mult = Float(1e9)
 
     #: If True, shows the status of the PyLops solver. Only relevant in case of FISTA or
     #: Split_Bregman
@@ -1621,10 +1661,10 @@ class BeamformerCMF(BeamformerBase):
             'alpha',
             'method',
             'n_iter',
-            'unit_mult',
             'r_diag',
             'precision',
             'steer.inv_digest',
+            'problem.digest',
         ],
     )
 
@@ -1637,21 +1677,24 @@ class BeamformerCMF(BeamformerBase):
             )
             raise ImportError(msg)
 
-    #: Cached index masks (triangular + real/imag selection) for the CMF problem.
+    #: Cached index masks and Frobenius-norm weights for the CMF problem.
     _csm_indices = Property(depends_on=['freq_data.num_channels', 'r_diag'])
 
     @cached_property
     def _get__csm_indices(self):
-        """Indices for the reduced Kronecker product / vectorized CSM entries."""
+        """Indices and weights for the reduced Kronecker product / vectorized CSM entries."""
         nc = self.freq_data.num_channels
         ind = np.reshape(np.tril(np.ones((nc, nc))), (nc * nc,)) > 0
         ind_im0 = (np.reshape(np.eye(nc), (nc * nc,)) == 0)[ind]
         ind_reim = np.hstack([ind_im0, ind_im0]) if self.r_diag else np.hstack([np.ones(np.size(ind_im0)) > 0, ind_im0])
-        return ind, ind_reim
+        # Each off-diagonal entry represents both Hermitian counterparts in the Frobenius norm.
+        weights = np.where(ind_im0, np.sqrt(2.0), 1.0)
+        weights = np.hstack([weights, weights])[ind_reim, np.newaxis]
+        return ind, ind_reim, weights
 
     def _build_dictionary(self, f):
-        """Build the real-valued CMF sensing matrix (dictionary) for one frequency."""
-        ind, ind_reim = self._csm_indices
+        """Build the Frobenius-norm-preserving real CMF dictionary for one frequency."""
+        ind, ind_reim, weights = self._csm_indices
         h = self.steer.transfer(f).T
         nc = h.shape[0]
         num_points = h.shape[1]
@@ -1660,140 +1703,76 @@ class BeamformerCMF(BeamformerBase):
         Ac = Bc.reshape(nc * nc, num_points)
 
         A = Ac[ind, :]
-        return np.vstack([A.real, A.imag])[ind_reim, :]
+        return np.vstack([A.real, A.imag])[ind_reim, :] * weights
 
     def _vectorize_csm(self, csm):
-        """Vectorize one CSM using the same reduction as `_build_dictionary`."""
-        ind, ind_reim = self._csm_indices
+        """Vectorize one CSM using the same norm-preserving reduction as `_build_dictionary`."""
+        ind, ind_reim, weights = self._csm_indices
         nc = csm.shape[-1]
         R = np.reshape(csm.T, (nc * nc, 1))[ind, :]
-        return np.vstack([R.real, R.imag])[ind_reim, :]
+        return np.vstack([R.real, R.imag])[ind_reim, :] * weights
+
+    def _get_problem_for_method(self):
+        """
+        Build the default problem/solver pair for the current legacy `method` configuration.
+
+        Used by :meth:`_calc` when :attr:`problem` is not explicitly provided.
+        """
+        if self.method == 'Split_Bregman':
+            return L1RegularizedLeastSquaresProblem(
+                solver=SplitBregmanLassoSolver(backend_kwargs={'niter_outer': self.n_iter, 'show': self.show}),
+                alpha=self.alpha,
+                dictionary_scaling='none',
+            )
+        if self.method == 'FISTA':
+            return L1RegularizedLeastSquaresProblem(
+                solver=FISTALassoSolver(n_iter=self.n_iter, backend_kwargs={'show': self.show}),
+                alpha=self.alpha,
+                dictionary_scaling='none',
+            )
+        if self.method == 'fmin_l_bfgs_b':
+            return LeastSquaresProblem(
+                solver=LBFGSBSolver(backend_kwargs={'maxiter': self.n_iter}),
+                nonnegative=True,
+                dictionary_scaling='none',
+            )
+        if self.method == 'NNLS':
+            return LeastSquaresProblem(
+                solver=NNLSSolver(),
+                nonnegative=True,
+                dictionary_scaling='unit_l2',
+            )
+        if self.method == 'LassoLars':
+            return L1RegularizedLeastSquaresProblem(
+                solver=LassoLarsSolver(backend_kwargs={'max_iter': self.n_iter}),
+                alpha=self.alpha,
+                nonnegative=True,
+                dictionary_scaling='unit_l2',
+            )
+        if self.method == 'LassoLarsBIC':
+            return L1RegularizedLeastSquaresProblem(
+                solver=LassoLarsBICSolver(backend_kwargs={'max_iter': self.n_iter}),
+                alpha=self.alpha,
+                nonnegative=True,
+                dictionary_scaling='unit_l2',
+            )
+        return LeastSquaresProblem(  # OMPCV
+            solver=OMPCVSolver(),
+            dictionary_scaling='unit_l2',
+        )
 
     def _calc(self, ind):
-        """
-        Calculates the result for the frequencies defined by :attr:`freq_data`.
-
-        This is an internal helper function that is automatically called when
-        accessing the beamformer's :attr:`result` or calling
-        its :meth:`synthetic` method.
-
-        Parameters
-        ----------
-        ind : array of int
-            This array contains all frequency indices for which (re)calculation is
-            to be performed
-
-        Returns
-        -------
-        This method only returns values through :attr:`_ac` and :attr:`_fr`
-        """
         f = self._f
-        num_points = self.steer.grid.size
-        unit = self.unit_mult
-
+        problem = self.problem if self.problem is not None else self._get_problem_for_method()
         for i in ind:
             csm = np.array(self.freq_data.csm[i], dtype='complex128', copy=True)
             A = self._build_dictionary(f[i])
-            R = self._vectorize_csm(csm) * unit  # scaling applied here now
-            # choose method
-            if self.method == 'Split_Bregman' and config.have_pylops:
-                from pylops import Identity, MatrixMult
-                from pylops.optimization.sparsity import splitbregman
+            R = self._vectorize_csm(csm)
 
-                Oop = MatrixMult(A)  # transfer operator
-                Iop = self.alpha * Identity(num_points)  # regularisation
-                self._ac[i], iterations, cost = splitbregman(
-                    Op=Oop,
-                    RegsL1=[Iop],
-                    y=R[:, 0],
-                    niter_outer=self.n_iter,
-                    niter_inner=5,
-                    RegsL2=None,
-                    dataregsL2=None,
-                    mu=1.0,
-                    epsRL1s=[1],
-                    tol=1e-10,
-                    tau=1.0,
-                    show=self.show,
-                )
-                self._ac[i] /= unit
-
-            elif self.method == 'FISTA' and config.have_pylops:
-                from pylops import MatrixMult
-                from pylops.optimization.sparsity import fista
-
-                Oop = MatrixMult(A)  # transfer operator
-                self._ac[i], iterations, cost = fista(
-                    Op=Oop,
-                    y=R[:, 0],
-                    niter=self.n_iter,
-                    eps=self.alpha,
-                    alpha=None,
-                    tol=1e-10,
-                    show=self.show,
-                )
-                self._ac[i] /= unit
-            elif self.method == 'fmin_l_bfgs_b':
-                # function to minimize
-                def function(x):
-                    # function
-                    func = x.T @ A.T @ A @ x - 2 * R.T @ A @ x + R.T @ R
-                    # derivitaive
-                    der = 2 * A.T @ A @ x.T[:, np.newaxis] - 2 * A.T @ R
-                    return func[0].T, der[:, 0]
-
-                # initial guess
-                x0 = np.ones([num_points])
-                # boundaries - set to non negative
-                boundaries = np.tile((0, np.inf), (len(x0), 1))
-
-                # optimize
-                self._ac[i], yval, dicts = fmin_l_bfgs_b(
-                    function,
-                    x0,
-                    fprime=None,
-                    args=(),
-                    approx_grad=0,
-                    bounds=boundaries,
-                    m=10,
-                    factr=10000000.0,
-                    pgtol=1e-05,
-                    epsilon=1e-08,
-                    maxfun=15000,
-                    maxiter=self.n_iter,
-                    callback=None,
-                    maxls=20,
-                )
-
-                self._ac[i] /= unit
-            else:
-                sklearn_ndict = _get_sklearn_ndict()
-                LassoLars, LassoLarsIC, LinearRegression, OrthogonalMatchingPursuitCV = _get_sklearn_linear_model(
-                    'LassoLars',
-                    'LassoLarsIC',
-                    'LinearRegression',
-                    'OrthogonalMatchingPursuitCV',
-                )
-                if self.method == 'LassoLars':
-                    model = LassoLars(alpha=self.alpha * unit, max_iter=self.n_iter, positive=True, **sklearn_ndict)
-                elif self.method == 'LassoLarsBIC':
-                    model = LassoLarsIC(criterion='bic', max_iter=self.n_iter, positive=True, **sklearn_ndict)
-                elif self.method == 'OMPCV':
-                    model = OrthogonalMatchingPursuitCV(**sklearn_ndict)
-                elif self.method == 'NNLS':
-                    model = LinearRegression(positive=True)
-                # from sklearn 1.2, normalize=True does not work the same way anymore and the
-                # pipeline approach with StandardScaler does scale in a different way, thus we
-                # monkeypatch the code and normalize ourselves to make results the same over
-                # different sklearn versions
-                norms = spla.norm(A, axis=0)
-                # get rid of sklearn warnings that appear for sklearn<1.2 despite any settings
-                with warnings.catch_warnings():
-                    warnings.simplefilter('ignore', category=FutureWarning)
-                    # normalized A
-                    model.fit(A / norms, R[:, 0])
-                # recover normalization in the coef's
-                self._ac[i] = model.coef_[:] / norms / unit
+            result = problem.solve(A, R[:, 0])
+            self._ac[i] = result.solution
+            if self._collect_solver_info:
+                self._solver_info[i] = result.info
             self._fr[i] = 1
 
 
