@@ -21,6 +21,8 @@ Upcoming
 
 **Bugfixes**
 
+    - fixes :func:`~acoular.tools.helpers.c_air` using kelvin instead of degrees Celsius in the humidity enhancement factor,
+      which overestimated the speed of sound in humid air and could reject valid inputs
     - fixes :class:`~acoular.process.Cache` crashing when its source yields no blocks, including when rebuilding an incomplete cache
     - updates the cached eigenvalue index in :class:`~acoular.fbeamform.BeamformerEig`,
       :class:`~acoular.fbeamform.BeamformerMusic`, and :class:`~acoular.fbeamform.BeamformerGIB`
