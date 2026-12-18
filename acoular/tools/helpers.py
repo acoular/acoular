@@ -334,7 +334,7 @@ def c_air(t, h, p=101325, co2=0.04):
         \end{aligned}
 
     where:
-        - :math:`t` is the temperature in c.
+        - :math:`t` is the temperature in °C.
         - :math:`x_w` is the water vapor mole fraction.
         - :math:`x_c` is the carbon dioxide mole fraction (:math:`x_c = c_{CO_2} / 100`).
         - :math:`p` is the atmospheric pressure in Pa.
