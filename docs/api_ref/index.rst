@@ -20,6 +20,7 @@ The following modules are part of Acoular:
     environments
     fbeamform
     fprocess
+    geometry
     grids
     logger
     microphones
