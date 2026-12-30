@@ -5,6 +5,8 @@ Upcoming
 ------------------------
 **New features**
 
+    - adds :class:`~acoular.geometry.Geometry` for explicit, ordered 3D coordinates with
+      point exclusions, empty active geometries, whole-array updates, and sector subdomain selection
     - Extends functionality of :class:`~acoular.aiaa.TimeSamplesAIAABenchmark` to handle transposed data
     - adds class-specific loggers through :attr:`~acoular.base.AcoularBase.logger`, with context
       fields and timed operation summaries; major computations, cache reuse, and I/O report concise messages

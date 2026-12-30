@@ -53,6 +53,7 @@ from .fbeamform import (
     integrate,
 )
 from .fprocess import IRFFT, RFFT, AutoPowerSpectra, CrossPowerSpectra
+from .geometry import Geometry
 from .grids import (
     CircSector,
     ConvexSector,

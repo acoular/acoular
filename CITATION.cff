@@ -47,6 +47,9 @@ authors:
   - given-names: "Siavash"
     family-names: "Zaid"
     affiliation: "Department of Engineering Acoustics, TU Berlin"
+  - given-names: "Junhao"
+    family-names: "Chen"
+    affiliation: "SIGS, Tsinghua University"
 identifiers:
   - description: "acoular: all versions"
     type: "doi"
